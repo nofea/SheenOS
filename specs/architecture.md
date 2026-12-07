@@ -1,0 +1,156 @@
+# SheenOS architecture
+
+Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–20 on 2026-12-07).
+Related: [requirements.md](requirements.md) · [security.md](security.md) · [roadmap.md](roadmap.md) · [testing.md](testing.md)
+
+## Overview
+
+SheenOS is a Linux-based daily-driver OS for the Google Pixel 3a (`sargo`: Snapdragon 670, Adreno 615,
+4 GB RAM, 64 GB eMMC, A/B partitions). It reuses the mainline kernel, the firmware and the modem and
+audio daemons, and owns everything from PID 1 upward: init, the service supervisor, the Wayland
+compositor and shell, and the core apps.
+
+System type: embedded plus local software. It is a single-user device with no backend service of its own.
+
+## Key decisions
+
+Never delete a row. Mark a replaced row *Superseded by #N*.
+
+| # | Topic | Decision | Why |
+|---|-------|----------|-----|
+| 1 | OS type | Own userspace on the mainline SDM670 kernel that postmarketOS uses | Real ownership while staying achievable. A from-scratch kernel on an undocumented Qualcomm SoC is impractical |
+| 2 | Goal | Daily driver: calls, SMS, mobile data | |
+| 3 | Ownership | Own init and UI on a minimal base; reuse kernel, firmware, modem and audio daemons | Modem bring-up and audio routing are solved problems not worth redoing |
+| 4 | Build | Yocto 6.0 "wrynose" LTS (bitbake 2.18 + openembedded-core), pinned with kas | Reproducible images, and A/B update tooling (RAUC/SWUpdate) exists as layers |
+| 5 | Language | Rust for all own code | Memory safety in PID 1 and in code that parses SMS and network data |
+| 6 | Graphics | Own Wayland compositor and shell on smithay, Mesa freedreno | App isolation, GPU acceleration, runs existing Wayland apps |
+| 7 | Telephony | ModemManager (+ qrtr, rmtfs, tqftpserv, pd-mapper) over D-Bus via zbus | Known to do SMS and data on sargo. Call audio is an open problem (pmaports #3044) |
+| 8 | Updates | Signed A/B slot images with boot-count fallback | A bad build can't leave the owner without a phone |
+| 9 | Data | Read-only signed rootfs; LUKS2 (argon2id) data partition with a passphrase at boot; separate lock-screen PIN | The bootloader stays unlocked, so encryption is the only protection for a stolen phone |
+| 10 | Apps | Core apps (dialer, SMS, contacts, settings) in the OS image; everything else Flatpak on the data partition | Emergency calls never depend on a Flatpak update |
+| 11 | App toolkit | GTK4 + libadwaita via gtk-rs | Adaptive mobile widgets, matches Flathub apps |
+| 12 | Init | Tiny PID 1 (`sheen-init`) plus own supervisor (`sheen-supervisor`, TOML service files) | A supervisor bug restarts the supervisor instead of panicking the kernel |
+| 13 | Power | s2idle suspend; wake on modem IRQ, RTC or power key; D-Bus wake locks | Full-day battery |
+| 14 | Dev access | USB-network SSH, key only, in dev images only | See [security.md](security.md#pending-decisions) |
+| 15 | Repo | Monorepo: `meta-sheenos/` Yocto layer + `rust/` workspace + `services/` + `specs/` | One commit describes one OS state |
+| 16 | Host toolchain | devenv (Nix), pinned by `devenv.lock` and `rust-toolchain.toml`; Yocto runs inside `kas-container` with podman | One tool list for every machine; Yocto's host dependencies stay off the host |
+| 17 | CI | GitHub Actions runs `make check` in a podman image built from the same devenv files (`ci/Containerfile`). The full image build stays local | CI and local checks can't drift. A Yocto build (≈100 GB, hours) doesn't fit hosted runners |
+| 18 | Kernel source | sdm670-mainline tag `sdm670-v6.11.3` with pmaports' config, pinned by tarball SHA-256 | The exact kernel and config pmOS boots on sargo. Upgrade to the 7.x tags once M1 boots (see Open items) |
+| 19 | Kernel command line | Forced in the kernel config (`CONFIG_CMDLINE_FORCE`); the boot image carries none | The Pixel bootloader appends Android's `root=`/`skip_initramfs`, and the kernel would act on the last `root=`. Delegated decision |
+| 20 | Service cgroups | Each service joins `/sys/fs/cgroup/<name>` between fork and exec, through a `cgroup.procs` fd the supervisor opened | Nothing a service forks can escape its cgroup. Simpler than `clone3`, which std doesn't expose. Delegated decision |
+
+## Components
+
+```mermaid
+flowchart TB
+  subgraph Device["Pixel 3a (trust boundary: physical device)"]
+    BL["Android bootloader (unlocked, not ours)"]
+    K["Linux 6.11 sdm670-mainline"]
+    subgraph RootFS["Read-only rootfs (system_b)"]
+      INIT["sheen-init (PID 1)"]
+      SUP["sheen-supervisor"]
+      subgraph Services["Supervised services (one cgroup each)"]
+        GAD["usb-gadget (dev)"]
+        DHCP["udhcpd (dev)"]
+        SSH["dropbear (dev)"]
+        DBUS["dbus-broker (M3)"]
+        MM["ModemManager + qrtr/rmtfs/pd-mapper (M3)"]
+        PW["PipeWire + WirePlumber (M4)"]
+        COMP["sheen-compositor + shell (M2)"]
+      end
+      APPS["Core apps: dialer, messages, contacts, settings (M5)"]
+    end
+    DATA[("userdata: LUKS2 (M6): home, Flatpaks")]
+  end
+  PC["Developer PC (dev images only)"]
+  NET(["Cellular / Wi-Fi networks (untrusted)"])
+
+  BL --> K --> INIT --> SUP --> Services
+  COMP --> APPS
+  APPS -- D-Bus --> MM
+  MM -- QRTR/QMI --> NET
+  PC -- "USB NCM 172.16.42.0/24, SSH key only" --> SSH
+  APPS --> DATA
+```
+
+| Component | Where | Responsibility |
+|-----------|-------|----------------|
+| `sheen-init` | `rust/sheen-init` | PID 1: early mounts, start and restart the supervisor, reap orphans, reboot and power-off. No parsing and no config, because a crash here panics the kernel |
+| `sheen-service-spec` | `rust/sheen-service-spec` | Library: typed, validated TOML service definitions and dependency ordering |
+| `sheen-supervisor` | `rust/sheen-supervisor` | Loads service files, starts them in order, restarts by policy, cgroups, log capture, `--check` mode for the build host |
+| Service files | `services/` | One TOML file per service, validated by `make check` and installed to `/etc/sheen/services` |
+| Yocto layer | `meta-sheenos/` | Machine `sargo`, distro `sheenos`, kernel, boot image class, images, packaging of the Rust workspace |
+
+### Service file format (stored format, versioned by the crate)
+
+```toml
+exec = ["/usr/sbin/dropbear", "-F", "-E", "-R", "-s", "-g", "-p", "172.16.42.1:22"]
+user = "root"                 # account to run as
+after = ["usb-gadget"]        # start once these are ready
+restart = "always"            # never | on-failure | always
+```
+The file name is the service name. Unknown keys are rejected. Limits: name ≤ 32 chars, ≤ 64 exec args,
+args ≤ 4 KiB, files ≤ 64 KiB. A `never` dependency counts as ready when it has exited successfully; any
+other dependency counts as ready while it is running.
+
+## Boot chain (milestone 1)
+
+```
+Android bootloader (unlocked)
+  -> boot_b: Android boot image v0, Image.gz with sdm670-google-sargo.dtb appended, no ramdisk
+  -> kernel, forced cmdline: root=PARTLABEL=system_b rootfstype=ext4 rootwait ro init=/sbin/init console=tty0
+  -> /sbin/init = sheen-init (PID 1): mounts /proc /sys /dev /run /tmp, cgroup2
+  -> /usr/sbin/sheen-supervisor -> /etc/sheen/services/*.toml
+       usb-gadget (runs once) -> udhcpd, dropbear (key only)
+```
+Boot image layout comes from pmaports `device-google-sargo/deviceinfo`: page size 4096, base 0,
+kernel offset 0x8000, ramdisk offset 0x1000000, tags offset 0x100, appended DTB.
+
+## Partition layout
+
+| Partition | Use now | Use later |
+|-----------|---------|-----------|
+| `boot_a`, `system_a` | postmarketOS: the fallback (NFR-01) | SheenOS slot A (M9) |
+| `boot_b`, `system_b` | SheenOS dev image (ext4 rootfs) | SheenOS slot B |
+| `userdata` | untouched | LUKS2 data partition (M6) |
+| `vbmeta_*`, `modem_*`, `persist`, EFS, bootloader | never written | never written (NFR-01). The modem firmware is read from them (M3) |
+
+`system_a`/`system_b` are the retrofit dynamic-partition "super" halves (`mmcblk0p68/69`). The bootloader's
+fastboot writes them as raw partitions.
+
+## Data flow
+
+- **Logs:** service stdout/stderr and lifecycle events go to the logbook thread, then `/run/sheen/log`
+  (tmpfs, rotated at 1 MiB with one older copy). From M9 settings can export them (NFR-07).
+- **Telephony (M3+):** apps talk D-Bus to ModemManager, which talks QMI over QRTR to the modem DSP.
+  SMS and network data are untrusted input (see [security.md](security.md)).
+
+## Development and delivery
+
+```
+devenv shell  ──► make check (fmt, clippy, tests, service files, shellcheck, actionlint, cargo-deny, gitleaks)
+make ci       ──► the same, inside the podman image ci/Containerfile   ◄── GitHub Actions on every push and PR
+make build    ──► kas-container (podman) ──► build/tmp/deploy/images/sargo/{boot.img, rootfs.ext4}
+make boot-ram / make flash-b ──► fastboot over USB
+```
+
+## Assumptions
+
+| Assumption | Revisit when |
+|------------|--------------|
+| The bootloader accepts a header-v0 boot image with an appended DTB on slot B, as it does for pmOS | M1 first boot |
+| The unlocked bootloader boots slot B with a stock `vbmeta_b` (orange state, warning only) | M1 first boot fails at AVB |
+| No initramfs is needed: eMMC, ext4, USB gadget and simplefb are built into the kernel | Any M1 boot failure before init |
+
+## Open items and risks
+
+- **Old kernel.** 6.11.3 matches the pmaports config but is past upstream support. sdm670-mainline has
+  7.3.x tags. Move to them (with a refreshed config) right after M1 boots.
+- **No pstore.** The sargo device tree reserves the debug region but has no `ramoops` node, so failed
+  boots leave no log. If M1 fails silently, add a `ramoops` node to the DT.
+- **cmdline force.** It also drops `androidboot.*` arguments, which nothing uses yet. Revisit if a
+  driver needs a bootloader-provided argument (for example a panel or serial number).
+- **Kernel modules.** `DRM_MSM` and some other drivers are modules (`=m`). M1 doesn't need them. M2 adds
+  module loading (`kernel-modules` + a `modprobe` service, or build them in).
+- **License** not chosen yet. Recipes say `CLOSED` and crates are `publish = false` (NFR-09).
+- **Firmware** (`firmware-google-sargo`, sources pinned in pmaports) is packaged at M3.
