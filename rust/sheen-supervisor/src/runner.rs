@@ -1,10 +1,10 @@
 //! Service lifecycle: start when dependencies are met, restart by policy,
 //! stop on shutdown.
 
-use std::fs;
-use std::io;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -74,7 +74,11 @@ impl Runner {
     pub fn new(ordered: Vec<ServiceSpec>, logbook: Logbook) -> Self {
         let services = ordered
             .into_iter()
-            .map(|spec| Service { spec, state: State::Pending, restart_delay: MIN_RESTART_DELAY })
+            .map(|spec| Service {
+                spec,
+                state: State::Pending,
+                restart_delay: MIN_RESTART_DELAY,
+            })
             .collect();
 
         Self { services, logbook }
@@ -106,7 +110,10 @@ impl Runner {
     /// * `pid` - The process that exited.
     /// * `status` - How it exited.
     pub fn on_exit(&mut self, pid: Pid, status: ExitStatus) {
-        let Some(service) = self.services.iter_mut().find(|s| matches!(s.state, State::Running { pid: p, .. } if p == pid))
+        let Some(service) = self
+            .services
+            .iter_mut()
+            .find(|s| matches!(s.state, State::Running { pid: p, .. } if p == pid))
         else {
             return;
         };
@@ -122,7 +129,8 @@ impl Runner {
             RestartPolicy::Always => true,
         };
 
-        self.logbook.line(service.spec.name.as_str(), &format!("exited: {}", describe(status)));
+        self.logbook
+            .line(service.spec.name.as_str(), &format!("exited: {}", describe(status)));
 
         if !restart {
             service.state = State::Finished { success };
@@ -161,11 +169,14 @@ impl Runner {
     /// `true` if the service may start.
     fn dependencies_met(&self, index: usize) -> bool {
         self.services[index].spec.after.iter().all(|dep| {
-            self.services.iter().find(|s| &s.spec.name == dep).is_some_and(|s| match s.state {
-                State::Running { .. } => s.spec.restart != RestartPolicy::Never,
-                State::Finished { success } => success,
-                State::Pending | State::RestartAt(_) => false,
-            })
+            self.services
+                .iter()
+                .find(|s| &s.spec.name == dep)
+                .is_some_and(|s| match s.state {
+                    State::Running { .. } => s.spec.restart != RestartPolicy::Never,
+                    State::Finished { success } => success,
+                    State::Pending | State::RestartAt(_) => false,
+                })
         })
     }
 
@@ -180,7 +191,10 @@ impl Runner {
 
         match spawn(&service.spec, &self.logbook) {
             Ok(pid) => {
-                service.state = State::Running { pid, started_at: Instant::now() };
+                service.state = State::Running {
+                    pid,
+                    started_at: Instant::now(),
+                };
                 self.logbook.line(&name, &format!("started, pid {pid}"));
             }
             Err(error) => {
@@ -194,7 +208,7 @@ impl Runner {
 
 /// Spawns a service's process as its configured user, with an empty
 /// environment, its own process group, output captured to the log, and
-/// placed in its own cgroup.
+/// placed in its own cgroup before it runs any of its own code.
 ///
 /// # Arguments
 ///
@@ -210,13 +224,15 @@ impl Runner {
 /// Returns an I/O error if the user does not exist or the program cannot be
 /// started.
 fn spawn(spec: &ServiceSpec, logbook: &Logbook) -> io::Result<Pid> {
+    let name = spec.name.as_str();
     let user = User::from_name(spec.user.as_str())
         .map_err(io::Error::from)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no user {}", spec.user.as_str())))?;
 
     // std calls setgroups(0) before setuid when uid is set, so the service
     // does not keep the supervisor's supplementary groups.
-    let mut child = Command::new(&spec.exec[0])
+    let mut command = Command::new(&spec.exec[0]);
+    command
         .args(&spec.exec[1..])
         .env_clear()
         .env("PATH", SERVICE_PATH)
@@ -226,11 +242,17 @@ fn spawn(spec: &ServiceSpec, logbook: &Logbook) -> io::Result<Pid> {
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
 
+    // A missing cgroup only loses resource accounting and group kill, so the
+    // service still starts; losing SSH over it would be worse.
+    match open_cgroup_procs(name) {
+        Ok(procs) => join_cgroup_before_exec(&mut command, procs),
+        Err(error) => logbook.line(name, &format!("cgroup setup failed: {error}")),
+    }
+
+    let mut child = command.spawn()?;
     let pid = Pid::from_raw(child.id() as i32);
-    let name = spec.name.as_str();
 
     if let Some(stdout) = child.stdout.take() {
         logbook.capture(name.to_owned(), stdout);
@@ -240,29 +262,47 @@ fn spawn(spec: &ServiceSpec, logbook: &Logbook) -> io::Result<Pid> {
         logbook.capture(name.to_owned(), stderr);
     }
 
-    if let Err(error) = move_to_cgroup(name, pid) {
-        logbook.line(name, &format!("cgroup setup failed: {error}"));
-    }
-
     Ok(pid)
 }
 
-/// Moves a process into `/sys/fs/cgroup/<service>`.
+/// Makes the child move itself into a cgroup between fork and exec, so
+/// nothing the service forks can escape it.
 ///
-/// Known gap: processes the service forks before this write stay in the
-/// supervisor's cgroup. Spawning straight into the cgroup needs
-/// `clone3(CLONE_INTO_CGROUP)`, planned with the sandboxing work.
+/// The write happens after std has dropped to the service user. That still
+/// works because, since Linux 5.16, cgroup migration checks the credentials
+/// of whoever opened `cgroup.procs`, which is the supervisor (root).
+///
+/// # Arguments
+///
+/// * `command` - The command to adjust.
+/// * `procs` - The target cgroup's `cgroup.procs`, opened for writing.
+fn join_cgroup_before_exec(command: &mut Command, procs: File) {
+    // SAFETY: the closure runs in the forked child of a multi-threaded
+    // process, so it must not allocate or take locks. It only issues one
+    // write(2) of a static buffer on an fd opened before the fork.
+    unsafe {
+        command.pre_exec(move || {
+            // Writing "0" moves the writing process itself.
+            (&procs).write_all(b"0")
+        });
+    }
+}
+
+/// Creates a service's cgroup if needed and opens its `cgroup.procs`.
 ///
 /// # Arguments
 ///
 /// * `name` - Service name; validated, so safe as a directory name.
-/// * `pid` - Process to move.
+///
+/// # Returns
+///
+/// `cgroup.procs`, open for writing and closed on exec.
 ///
 /// # Errors
 ///
-/// Returns the I/O error from creating the cgroup or writing the PID.
-fn move_to_cgroup(name: &str, pid: Pid) -> io::Result<()> {
-    let dir = Path::new(CGROUP_ROOT).join(name);
+/// Returns the I/O error from creating the directory or opening the file.
+fn open_cgroup_procs(name: &str) -> io::Result<File> {
+    let dir = cgroup_dir(name);
 
     match fs::create_dir(&dir) {
         Ok(()) => {}
@@ -270,7 +310,20 @@ fn move_to_cgroup(name: &str, pid: Pid) -> io::Result<()> {
         Err(error) => return Err(error),
     }
 
-    fs::write(dir.join("cgroup.procs"), pid.as_raw().to_string())
+    OpenOptions::new().write(true).open(dir.join("cgroup.procs"))
+}
+
+/// Builds the cgroup directory for a service.
+///
+/// # Arguments
+///
+/// * `name` - Service name.
+///
+/// # Returns
+///
+/// `/sys/fs/cgroup/<name>`.
+fn cgroup_dir(name: &str) -> PathBuf {
+    Path::new(CGROUP_ROOT).join(name)
 }
 
 /// Describes an exit status for the log.
@@ -287,5 +340,15 @@ fn describe(status: ExitStatus) -> String {
         (Some(code), _) => format!("code {code}"),
         (None, Some(signal)) => format!("signal {signal}"),
         (None, None) => "unknown".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_service_gets_its_own_cgroup_under_the_root() {
+        assert_eq!(cgroup_dir("sshd"), PathBuf::from("/sys/fs/cgroup/sshd"));
     }
 }

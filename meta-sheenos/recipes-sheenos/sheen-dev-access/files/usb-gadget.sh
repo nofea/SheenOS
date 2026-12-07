@@ -21,13 +21,22 @@ if [ ! -d "$GADGET" ]; then
     ln -s "$GADGET/functions/ncm.usb0" "$GADGET/configs/c.1/"
 fi
 
-UDC=$(ls "$UDC_DIR" | head -n 1)
+# The phone has one USB device controller; take the first entry.
+UDC=""
 
-if [ -z "$UDC" ]; then
+for entry in "$UDC_DIR"/*; do
+    UDC=$(basename "$entry")
+    break
+done
+
+if [ -z "$UDC" ] || [ "$UDC" = "*" ]; then
     echo "no USB device controller found in $UDC_DIR" >&2
     exit 1
 fi
 
 echo "$UDC" > "$GADGET/UDC"
+
+# usb0 is the first gadget network interface; udhcpd-usb0.conf uses the same name.
+# Re-running after a supervisor restart finds the address already set.
 ip address add 172.16.42.1/24 dev usb0 2>/dev/null || true
 ip link set usb0 up
