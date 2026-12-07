@@ -6,7 +6,7 @@ the one before it to boot.
 
 | Milestone | Status |
 |-----------|--------|
-| M1 Boot to own init + USB SSH | **In progress.** Code, CI and recipes done; image build and first boot pending |
+| M1 Boot to own init + USB SSH | **In progress.** Image builds (2026-12-07); first boot on the phone pending |
 | M2 Display, compositor, touch | Not started |
 | M3 D-Bus, modem: SMS and data, Wi-Fi | Not started |
 | M4 Audio and voice calls | Not started |

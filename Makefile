@@ -9,7 +9,7 @@ ROOTFS_IMG := $(DEPLOY)/sheenos-image-dev-sargo.rootfs.ext4
 CI_IMAGE   := localhost/sheenos-ci:latest
 KAS_RUN    := KAS_CONTAINER_ENGINE=podman kas-container
 
-.PHONY: help test lint fmt fmt-check services-check script-check security check ci build crates parse boot-ram flash-b
+.PHONY: help test lint fmt fmt-check services-check script-check security check ci dev-key parse crates build boot-ram flash-b
 
 help:
 	@echo "test            run Rust unit tests"
@@ -58,14 +58,21 @@ ci:
 	podman build --tag $(CI_IMAGE) --file ci/Containerfile .
 	podman run --rm --volume "$(CURDIR)":/src:Z --workdir /src $(CI_IMAGE)
 
+# The dev image needs your SSH public key; it is copied into the build dir,
+# which kas-container mounts, and never committed.
+dev-key:
+	@test -n "$(SHEEN_DEV_AUTHORIZED_KEYS)" || { echo "export SHEEN_DEV_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub"; exit 1; }
+	@! grep -q "PRIVATE KEY" "$(SHEEN_DEV_AUTHORIZED_KEYS)" || { echo "$(SHEEN_DEV_AUTHORIZED_KEYS) is a private key; use the .pub file"; exit 1; }
+	install -D -m 0644 "$(SHEEN_DEV_AUTHORIZED_KEYS)" build/dev-authorized_keys
+
 parse:
 	$(KAS_RUN) shell $(KAS_FILE) -c "bitbake -p"
 
 crates:
 	$(KAS_RUN) shell $(KAS_FILE) -c "bitbake -c update_crates sheen-core"
 
-build:
-	$(KAS_RUN) build $(KAS_FILE)
+build: dev-key
+	$(KAS_RUN) --repo-rw build $(KAS_FILE)
 
 boot-ram:
 	fastboot boot $(BOOT_IMG)

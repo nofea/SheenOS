@@ -22,8 +22,8 @@ can't learn quickly from the code.
 
 ## Status
 
-M1 (boot to own init + USB SSH): code, CI and recipes are done. The image build and first boot on the
-phone are pending. Nothing has run on the device yet, so every device assumption in
+M1 (boot to own init + USB SSH): `make build` produces a verified `boot.img` and rootfs (2026-12-07).
+The first boot on the phone is pending. Nothing has run on the device yet, so every device assumption in
 `architecture.md` → *Assumptions* is still unproven.
 
 ## Phone safety (hard rules)
@@ -77,6 +77,10 @@ The build log is in `build/build.log` when the build runs in the background. Ima
   download, not a wrong checksum: never "fix" a `SRC_URI` checksum. The Yocto source mirror is tried first.
 - **The kernel command line is forced in `files/sheen.cfg`** (`CONFIG_CMDLINE_FORCE`), because the
   bootloader appends Android's `root=`. The root partition is set there, not in the machine config.
+- **The cargo class installs binaries to `/usr/bin`.** `sheen-core.bb` moves them to `/usr/sbin` and
+  fails the build if `/sbin/init` would dangle. Check new binaries' paths in the image, not just the recipe.
+- **Root's home is `/home/root`** (oe-core default), so the dev SSH key is at `/home/root/.ssh/authorized_keys`.
+- **The dev rootfs is mounted read-write** (decision 22) until dm-verity arrives at M6.
 - **Boot image:** header v0, DTB appended to `Image.gz`, no ramdisk (values from pmaports deviceinfo).
 - **Kernel:** sdm670-mainline tag `sdm670-v6.11.3` plus the pmaports config (`files/defconfig`). It is
   out of support; moving to 7.x is the first follow-up after M1 boots.

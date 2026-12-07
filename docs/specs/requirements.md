@@ -21,7 +21,7 @@ IDs are stable. Never renumber them. Mark a dropped requirement *Withdrawn* inst
 | FR-05 | Each service runs in its own cgroup as its configured user, with an empty environment except `PATH`. | `/sys/fs/cgroup/<service>/cgroup.procs` lists the service and every child it forks. | M1 |
 | FR-06 | Service output and lifecycle events go to `/run/sheen/log`, size-limited with rotation. | The log shows start/exit lines and service output, and it never grows past 2 × 1 MiB. | M1 |
 | FR-07 | `sheen-supervisor --check <dir>` validates service files on the build host. | `make check` fails on a malformed or cyclic service file. | M1 |
-| FR-08 | Reboot and power-off are orderly: services get `SIGTERM` and a grace period before `SIGKILL`, then filesystems are synced. | `reboot` over SSH reboots without fsck errors on the next boot. | M1 |
+| FR-08 | Reboot and power-off are orderly: services get `SIGTERM` and a grace period before `SIGKILL`, then filesystems are synced and `/` is remounted read-only. | `reboot` over SSH reboots, and the next boot logs no ext4 journal recovery. | M1 |
 
 ### Developer access
 

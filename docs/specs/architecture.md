@@ -1,6 +1,6 @@
 # SheenOS architecture
 
-Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–21 on 2026-12-07).
+Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07).
 Related: [requirements.md](requirements.md) · [security.md](security.md) · [roadmap.md](roadmap.md) · [testing.md](testing.md)
 
 ## Overview
@@ -39,6 +39,7 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 19 | Kernel command line | Forced in the kernel config (`CONFIG_CMDLINE_FORCE`); the boot image carries none | The Pixel bootloader appends Android's `root=`/`skip_initramfs`, and the kernel would act on the last `root=`. Delegated decision |
 | 20 | Service cgroups | Each service joins `/sys/fs/cgroup/<name>` between fork and exec, through a `cgroup.procs` fd the supervisor opened | Nothing a service forks can escape its cgroup. Simpler than `clone3`, which std doesn't expose. Delegated decision |
 | 21 | Distro features | `INIT_MANAGER = "sheen"` (own include in `meta-sheenos`) and `DISTRO_FEATURES_DEFAULTS = ""`; `DISTRO_FEATURES` lists every feature explicitly | oe-core wrynose defaults to systemd + usrmerge plus x11, bluetooth, ptest and more, which pulled systemd into a system that doesn't use it. Delegated decision |
+| 22 | Dev rootfs mount | Read-write until M6; `sheen-init` remounts `/` read-only at shutdown. Decision 9's read-only rootfs arrives with dm-verity at M6 | dropbear must generate and keep its host key on the phone. A build-time key would put a private key in every artifact, and a per-boot key on tmpfs teaches ignoring host-key warnings. Chosen by the owner |
 
 ## Components
 
@@ -99,7 +100,7 @@ other dependency counts as ready while it is running.
 ```
 Android bootloader (unlocked)
   -> boot_b: Android boot image v0, Image.gz with sdm670-google-sargo.dtb appended, no ramdisk
-  -> kernel, forced cmdline: root=PARTLABEL=system_b rootfstype=ext4 rootwait ro init=/sbin/init console=tty0
+  -> kernel, forced cmdline: root=PARTLABEL=system_b rootfstype=ext4 rootwait rw init=/sbin/init console=tty0
   -> /sbin/init = sheen-init (PID 1): mounts /proc /sys /dev /run /tmp, cgroup2
   -> /usr/sbin/sheen-supervisor -> /etc/sheen/services/*.toml
        usb-gadget (runs once) -> udhcpd, dropbear (key only)

@@ -6,3 +6,7 @@
 /.devenv/
 /.direnv/
 .devenv.flake.nix
+/layers/
+# externalsrc links into the in-tree Rust workspace during Yocto builds
+/rust/oe-logs
+/rust/oe-workdir
