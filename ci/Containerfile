@@ -1,0 +1,28 @@
+# SheenOS CI image: the exact toolchain from devenv.nix + devenv.lock, so CI and
+# `devenv shell` run the same versions. Build: `make ci` (or podman build -f ci/Containerfile .).
+FROM docker.io/nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
+
+# devenv's binary cache avoids compiling devenv and its tools from source.
+RUN printf '%s\n' \
+        'experimental-features = nix-command flakes' \
+        'extra-substituters = https://devenv.cachix.org' \
+        'extra-trusted-public-keys = devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw=' \
+        >> /etc/nix/nix.conf \
+    && nix profile add github:cachix/devenv/v2.4.0
+
+WORKDIR /env
+COPY devenv.nix devenv.yaml devenv.lock rust-toolchain.toml ./
+
+# Resolve the environment once at image build and save it as a shell profile,
+# so each CI run starts instantly and writes no .devenv/ into the checkout.
+RUN devenv shell -- bash -c 'export -p > /env/profile.sh'
+
+# The checkout is mounted at /src, owned by a different uid than the container's root.
+RUN git config --system safe.directory /src
+
+# Keep container builds out of the host's rust/target, which another toolchain path built.
+ENV CARGO_TARGET_DIR=/var/cache/sheenos/target
+
+COPY ci/entrypoint.sh /usr/local/bin/sheenos-ci
+ENTRYPOINT ["/usr/local/bin/sheenos-ci"]
+CMD ["make", "check"]

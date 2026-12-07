@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "sheen-init"
 description = "SheenOS PID 1: mounts early filesystems, reaps orphans, keeps the supervisor running"
 edition.workspace = true

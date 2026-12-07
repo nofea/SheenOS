@@ -124,7 +124,11 @@ impl LogFile {
     ///
     /// The writer.
     fn new(path: PathBuf) -> Self {
-        Self { path, file: None, size: 0 }
+        Self {
+            path,
+            file: None,
+            size: 0,
+        }
     }
 
     /// Appends one line, rotating first if the file is full.

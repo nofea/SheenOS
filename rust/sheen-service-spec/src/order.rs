@@ -88,8 +88,11 @@ pub fn start_order(specs: &[ServiceSpec]) -> Result<Vec<&ServiceSpec>, OrderErro
     }
 
     // Kahn's algorithm; a BTreeSet as the ready queue gives the name tie-break.
-    let mut ready: BTreeSet<&ServiceName> =
-        waiting_on.iter().filter(|(_, count)| **count == 0).map(|(name, _)| *name).collect();
+    let mut ready: BTreeSet<&ServiceName> = waiting_on
+        .iter()
+        .filter(|(_, count)| **count == 0)
+        .map(|(name, _)| *name)
+        .collect();
     let mut ordered = Vec::with_capacity(specs.len());
 
     while let Some(name) = ready.pop_first() {
@@ -106,7 +109,10 @@ pub fn start_order(specs: &[ServiceSpec]) -> Result<Vec<&ServiceSpec>, OrderErro
     }
 
     if ordered.len() < specs.len() {
-        let stuck = waiting_on.into_iter().filter(|(_, count)| *count > 0).map(|(name, _)| name.clone());
+        let stuck = waiting_on
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(name, _)| name.clone());
         return Err(OrderError::Cycle(stuck.collect()));
     }
 
@@ -159,7 +165,11 @@ mod tests {
 
     #[test]
     fn dependencies_start_first() {
-        let specs = [service("sshd", &["usb-gadget"]), service("udhcpd", &["usb-gadget"]), service("usb-gadget", &[])];
+        let specs = [
+            service("sshd", &["usb-gadget"]),
+            service("udhcpd", &["usb-gadget"]),
+            service("usb-gadget", &[]),
+        ];
 
         let ordered = start_order(&specs).unwrap();
 

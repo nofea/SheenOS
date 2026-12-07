@@ -50,7 +50,11 @@ impl SupervisorProcess {
     ///
     /// A tracker ready for the first `start`.
     fn new() -> Self {
-        Self { pid: None, started_at: Instant::now(), restart_delay: MIN_RESTART_DELAY }
+        Self {
+            pid: None,
+            started_at: Instant::now(),
+            restart_delay: MIN_RESTART_DELAY,
+        }
     }
 
     /// Starts the supervisor. A failure is logged and schedules a retry.
@@ -59,7 +63,11 @@ impl SupervisorProcess {
 
         // std resets the signal mask in the child, so the supervisor does not
         // inherit the signals blocked here.
-        match Command::new(SUPERVISOR_PATH).env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").spawn() {
+        match Command::new(SUPERVISOR_PATH)
+            .env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .spawn()
+        {
             Ok(child) => {
                 let pid = Pid::from_raw(child.id() as i32);
                 log(&format!("started supervisor, pid {pid}"));
@@ -125,7 +133,13 @@ fn main() {
 fn block_handled_signals() -> SigSet {
     let mut signals = SigSet::empty();
 
-    for signal in [Signal::SIGALRM, Signal::SIGCHLD, Signal::SIGTERM, Signal::SIGINT, Signal::SIGUSR2] {
+    for signal in [
+        Signal::SIGALRM,
+        Signal::SIGCHLD,
+        Signal::SIGTERM,
+        Signal::SIGINT,
+        Signal::SIGUSR2,
+    ] {
         signals.add(signal);
     }
 

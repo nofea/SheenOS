@@ -1,0 +1,24 @@
+# Runs `make check` inside the podman CI image (ci/Containerfile), the same as `make ci` locally.
+# The Yocto image build is too large for hosted runners; it runs locally with `make build`.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # gitleaks scans the history of everything being pushed.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build and run checks in the podman CI image
+        run: make ci

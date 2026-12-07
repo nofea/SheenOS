@@ -100,7 +100,10 @@ fn check(dir: &Path) -> ExitCode {
 /// Success after an orderly stop, failure if the services cannot be loaded.
 fn run() -> ExitCode {
     let logbook = Logbook::start(PathBuf::from(LOG_PATH));
-    logbook.line(SELF_NAME, &format!("sheen-supervisor {} starting", env!("CARGO_PKG_VERSION")));
+    logbook.line(
+        SELF_NAME,
+        &format!("sheen-supervisor {} starting", env!("CARGO_PKG_VERSION")),
+    );
     install_stop_handler(&logbook);
 
     let Some(mut runner) = load_runner(&logbook) else {

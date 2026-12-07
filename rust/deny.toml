@@ -1,0 +1,25 @@
+# cargo-deny policy, run by `make security`.
+
+[advisories]
+# Fail on any RustSec advisory, including unmaintained and yanked crates.
+unmaintained = "all"
+yanked = "deny"
+
+[licenses]
+# Permissive licenses only, so SheenOS can pick its own license later.
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+confidence-threshold = 0.9
+
+[licenses.private]
+# Our own crates are not published and have no license yet (see specs/architecture.md).
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# In-workspace path dependencies have no version; that is not a wildcard risk.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

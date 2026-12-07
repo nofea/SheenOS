@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "sheen-supervisor"
 description = "SheenOS service supervisor: ordered start, restart, cgroups and logging"
 edition.workspace = true
