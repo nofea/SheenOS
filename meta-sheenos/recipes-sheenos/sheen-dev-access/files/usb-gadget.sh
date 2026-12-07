@@ -1,0 +1,33 @@
+#!/bin/sh
+# Configures a USB NCM network gadget through configfs, then brings up usb0
+# as 172.16.42.1/24 (the address postmarketOS uses, so existing PC habits work).
+set -eu
+
+GADGET=/sys/kernel/config/usb_gadget/sheen
+UDC_DIR=/sys/class/udc
+
+mountpoint -q /sys/kernel/config || mount -t configfs -o nosuid,nodev,noexec configfs /sys/kernel/config
+
+if [ ! -d "$GADGET" ]; then
+    mkdir "$GADGET"
+    # 0x18d1 is Google's vendor ID, already trusted by udev rules on most PCs.
+    echo 0x18d1 > "$GADGET/idVendor"
+    echo 0xd001 > "$GADGET/idProduct"
+    mkdir "$GADGET/strings/0x409"
+    echo "SheenOS" > "$GADGET/strings/0x409/manufacturer"
+    echo "SheenOS dev (sargo)" > "$GADGET/strings/0x409/product"
+    mkdir "$GADGET/functions/ncm.usb0"
+    mkdir "$GADGET/configs/c.1"
+    ln -s "$GADGET/functions/ncm.usb0" "$GADGET/configs/c.1/"
+fi
+
+UDC=$(ls "$UDC_DIR" | head -n 1)
+
+if [ -z "$UDC" ]; then
+    echo "no USB device controller found in $UDC_DIR" >&2
+    exit 1
+fi
+
+echo "$UDC" > "$GADGET/UDC"
+ip address add 172.16.42.1/24 dev usb0 2>/dev/null || true
+ip link set usb0 up

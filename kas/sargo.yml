@@ -1,0 +1,29 @@
+# Build: kas build kas/sargo.yml
+# Upstream layers are pinned by branch for now.
+# TODO(first build): replace each branch with the exact commit hash that built
+# successfully, so builds are reproducible.
+header:
+  version: 14
+
+machine: sargo
+distro: sheenos
+target: sheenos-image-dev
+
+repos:
+  sheenos:
+    layers:
+      meta-sheenos:
+
+  poky:
+    url: https://git.yoctoproject.org/poky
+    # Wrynose 6.0 is the current LTS (until Apr 2030). Branch name unverified.
+    branch: wrynose
+    layers:
+      meta:
+      meta-poky:
+
+# Public key allowed to SSH into dev images, read from your shell environment
+# so no key is ever committed: export SHEEN_DEV_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub
+# kas passes listed variables through to bitbake.
+env:
+  SHEEN_DEV_AUTHORIZED_KEYS: ""

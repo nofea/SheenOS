@@ -1,0 +1,204 @@
+//! SheenOS service supervisor.
+//!
+//! Started by `sheen-init`. Loads service files from `/etc/sheen/services`,
+//! starts them in dependency order, restarts them by policy, and logs their
+//! output to `/run/sheen/log`. `SIGTERM` stops every service and exits.
+//!
+//! `sheen-supervisor --check <dir>` validates a services directory and
+//! exits; `make check` runs it so a broken service file fails on the PC
+//! instead of at boot.
+
+mod load;
+mod logbook;
+mod runner;
+
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{ExitCode, ExitStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
+use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
+
+use sheen_service_spec::start_order;
+
+use crate::logbook::Logbook;
+use crate::runner::Runner;
+
+/// Directory holding the service files on the phone.
+const SERVICES_DIR: &str = "/etc/sheen/services";
+
+/// The system log file.
+const LOG_PATH: &str = "/run/sheen/log";
+
+/// How often the main loop reaps children and checks restart timers.
+const TICK: Duration = Duration::from_millis(200);
+
+/// Source name the supervisor uses for its own log lines.
+const SELF_NAME: &str = "supervisor";
+
+/// Set by the `SIGTERM` handler; read by the main loop.
+static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Entry point.
+///
+/// # Returns
+///
+/// Success after an orderly stop or a passing `--check`; failure otherwise.
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+
+    if let [_, flag, dir] = args.as_slice() {
+        if flag == "--check" {
+            return check(Path::new(dir));
+        }
+    }
+
+    run()
+}
+
+/// Validates a services directory, printing every problem found.
+///
+/// # Arguments
+///
+/// * `dir` - Directory to check.
+///
+/// # Returns
+///
+/// Success if every file is valid and the set can be ordered.
+fn check(dir: &Path) -> ExitCode {
+    let loaded = match load::load_dir(dir) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprintln!("{}: {error}", dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+
+    for problem in &loaded.problems {
+        eprintln!("{problem}");
+    }
+
+    if let Err(error) = start_order(&loaded.specs) {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
+    }
+
+    if loaded.problems.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Runs services until `SIGTERM`.
+///
+/// # Returns
+///
+/// Success after an orderly stop, failure if the services cannot be loaded.
+fn run() -> ExitCode {
+    let logbook = Logbook::start(PathBuf::from(LOG_PATH));
+    logbook.line(SELF_NAME, &format!("sheen-supervisor {} starting", env!("CARGO_PKG_VERSION")));
+    install_stop_handler(&logbook);
+
+    let Some(mut runner) = load_runner(&logbook) else {
+        // Exiting would make init restart us in a loop on the same bad
+        // files; staying up keeps the log readable on the console.
+        while !STOP_REQUESTED.load(Ordering::Relaxed) {
+            thread::sleep(TICK);
+        }
+
+        return ExitCode::FAILURE;
+    };
+
+    while !STOP_REQUESTED.load(Ordering::Relaxed) {
+        reap_children(&mut runner);
+        runner.start_ready();
+        thread::sleep(TICK);
+    }
+
+    logbook.line(SELF_NAME, "stopping all services");
+    runner.stop_all();
+
+    // Give the log thread a moment to flush the last lines.
+    thread::sleep(TICK);
+    ExitCode::SUCCESS
+}
+
+/// Loads and orders the services, logging every problem.
+///
+/// # Arguments
+///
+/// * `logbook` - Where to log problems.
+///
+/// # Returns
+///
+/// A runner, or `None` if the directory is unreadable or cannot be ordered.
+fn load_runner(logbook: &Logbook) -> Option<Runner> {
+    let loaded = match load::load_dir(Path::new(SERVICES_DIR)) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            logbook.line(SELF_NAME, &format!("cannot read {SERVICES_DIR}: {error}"));
+            return None;
+        }
+    };
+
+    for problem in &loaded.problems {
+        logbook.line(SELF_NAME, &format!("skipped {problem}"));
+    }
+
+    let ordered = match start_order(&loaded.specs) {
+        Ok(ordered) => ordered.into_iter().cloned().collect(),
+        Err(error) => {
+            logbook.line(SELF_NAME, &format!("cannot order services: {error}"));
+            return None;
+        }
+    };
+
+    Some(Runner::new(ordered, logbook.clone()))
+}
+
+/// Reaps every exited child and hands its status to the runner.
+///
+/// # Arguments
+///
+/// * `runner` - Receives each exit.
+fn reap_children(runner: &mut Runner) {
+    loop {
+        let (pid, status) = match waitpid(None, Some(WaitPidFlag::WNOHANG)) {
+            Ok(WaitStatus::Exited(pid, code)) => (pid, ExitStatus::from_raw((code & 0xff) << 8)),
+            Ok(WaitStatus::Signaled(pid, signal, _)) => (pid, ExitStatus::from_raw(signal as i32)),
+            Ok(WaitStatus::StillAlive) | Err(_) => return,
+            Ok(_) => continue,
+        };
+
+        runner.on_exit(pid, status);
+    }
+}
+
+/// Signal handler for `SIGTERM`. Only stores to an atomic, which is
+/// async-signal-safe.
+///
+/// # Arguments
+///
+/// * `_signal` - The signal number; unused.
+extern "C" fn request_stop(_signal: i32) {
+    STOP_REQUESTED.store(true, Ordering::Relaxed);
+}
+
+/// Installs the `SIGTERM` handler.
+///
+/// # Arguments
+///
+/// * `logbook` - Where to log if installation fails.
+fn install_stop_handler(logbook: &Logbook) {
+    let action = SigAction::new(SigHandler::Handler(request_stop), SaFlags::SA_RESTART, SigSet::empty());
+
+    // SAFETY: the handler only performs an atomic store, which is
+    // async-signal-safe, and it replaces no handler Rust relies on.
+    if let Err(error) = unsafe { sigaction(Signal::SIGTERM, &action) } {
+        logbook.line(SELF_NAME, &format!("cannot install SIGTERM handler: {error}"));
+    }
+}

@@ -1,0 +1,6 @@
+# Dev-image SSH. -s and -g disable password logins entirely, so only the
+# key baked in at build time (from SHEEN_DEV_AUTHORIZED_KEYS) can log in.
+exec = ["/usr/sbin/dropbear", "-F", "-E", "-R", "-s", "-g", "-p", "172.16.42.1:22"]
+user = "root"
+after = ["usb-gadget"]
+restart = "always"

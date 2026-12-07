@@ -1,0 +1,90 @@
+//! Orderly reboot and power-off.
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use nix::sys::reboot::{reboot, RebootMode};
+use nix::sys::signal::{kill, Signal};
+use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
+use nix::unistd::{sync, Pid};
+
+/// How long the supervisor gets to stop its services.
+const SUPERVISOR_GRACE: Duration = Duration::from_secs(5);
+
+/// How long remaining processes get between `SIGTERM` and `SIGKILL`.
+const STRAGGLER_GRACE: Duration = Duration::from_secs(2);
+
+/// How often to check whether processes have exited.
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// What to do once everything has stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerAction {
+    /// Restart the phone.
+    Reboot,
+    /// Turn the phone off.
+    PowerOff,
+}
+
+/// Stops all processes, flushes disks and performs the power action.
+///
+/// The supervisor is asked first, so services stop in its order; anything
+/// left after that is terminated, then killed.
+///
+/// # Arguments
+///
+/// * `supervisor` - The supervisor's PID, if it is running.
+/// * `action` - Reboot or power off.
+pub fn run(supervisor: Option<Pid>, action: PowerAction) -> ! {
+    crate::log(&format!("{action:?} requested"));
+
+    if let Some(pid) = supervisor {
+        let _ = kill(pid, Signal::SIGTERM);
+        wait_for_exit(Some(pid), SUPERVISOR_GRACE);
+    }
+
+    // kill(-1) signals every process except PID 1 itself.
+    let everyone = Pid::from_raw(-1);
+    let _ = kill(everyone, Signal::SIGTERM);
+    wait_for_exit(None, STRAGGLER_GRACE);
+    let _ = kill(everyone, Signal::SIGKILL);
+    wait_for_exit(None, STRAGGLER_GRACE);
+    sync();
+
+    let mode = match action {
+        PowerAction::Reboot => RebootMode::RB_AUTOBOOT,
+        PowerAction::PowerOff => RebootMode::RB_POWER_OFF,
+    };
+
+    let error = reboot(mode).err();
+    crate::log(&format!("reboot syscall failed: {error:?}; halting"));
+
+    // PID 1 must never exit, or the kernel panics.
+    loop {
+        thread::sleep(Duration::from_secs(3600));
+    }
+}
+
+/// Reaps children until the target is gone, no children remain, or the
+/// deadline passes.
+///
+/// # Arguments
+///
+/// * `target` - A process to wait for, or `None` to wait for all children.
+/// * `grace` - Longest time to wait.
+fn wait_for_exit(target: Option<Pid>, grace: Duration) {
+    let deadline = Instant::now() + grace;
+
+    while Instant::now() < deadline {
+        match waitpid(None, Some(WaitPidFlag::WNOHANG)) {
+            Ok(WaitStatus::StillAlive) => thread::sleep(POLL_INTERVAL),
+            Ok(status) => {
+                if target.is_some() && status.pid() == target {
+                    return;
+                }
+            }
+            // ECHILD: nothing left to wait for.
+            Err(_) => return,
+        }
+    }
+}

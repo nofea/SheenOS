@@ -1,0 +1,9 @@
+[package]
+name = "sheen-supervisor"
+description = "SheenOS service supervisor: ordered start, restart, cgroups and logging"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+nix.workspace = true
+sheen-service-spec = { path = "../sheen-service-spec" }

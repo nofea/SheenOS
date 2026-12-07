@@ -1,0 +1,364 @@
+//! Parsing and validation of a single service definition.
+
+use std::fmt;
+
+use serde::Deserialize;
+
+/// Longest service or user name accepted.
+const MAX_NAME_LEN: usize = 32;
+
+/// Most argv entries an `exec` line may have.
+const MAX_EXEC_ARGS: usize = 64;
+
+/// Longest single argv entry accepted, in bytes.
+const MAX_ARG_LEN: usize = 4096;
+
+/// Most dependencies a service may list in `after`.
+const MAX_AFTER: usize = 32;
+
+/// A validated service name: 1 to 32 characters of `a-z`, `0-9` and `-`,
+/// starting with a letter.
+///
+/// The restricted alphabet makes the name safe to use as a cgroup directory
+/// and in log lines without escaping.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ServiceName(String);
+
+impl ServiceName {
+    /// Validates and wraps a service name.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - Candidate name, usually a file stem.
+    ///
+    /// # Returns
+    ///
+    /// The validated name.
+    ///
+    /// # Errors
+    ///
+    /// Returns `SpecError::InvalidName` if the name is empty, too long, or
+    /// uses characters outside `a-z`, `0-9` and `-`.
+    pub fn new(name: &str) -> Result<Self, SpecError> {
+        if is_valid_identifier(name) {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(SpecError::InvalidName(name.to_owned()))
+        }
+    }
+
+    /// Returns the name as a string slice.
+    ///
+    /// # Returns
+    ///
+    /// The validated name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ServiceName {
+    /// Writes the name unchanged.
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - Destination formatter.
+    ///
+    /// # Returns
+    ///
+    /// The formatter's result.
+    ///
+    /// # Errors
+    ///
+    /// Propagates formatter errors.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A validated account name for the user a service runs as. Uses the same
+/// alphabet as `ServiceName`, which also rejects anything that could be
+/// mistaken for a numeric ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserName(String);
+
+impl UserName {
+    /// Validates and wraps an account name.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - Candidate account name.
+    ///
+    /// # Returns
+    ///
+    /// The validated name.
+    ///
+    /// # Errors
+    ///
+    /// Returns `SpecError::InvalidUser` if the name fails validation.
+    pub fn new(name: &str) -> Result<Self, SpecError> {
+        if is_valid_identifier(name) {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(SpecError::InvalidUser(name.to_owned()))
+        }
+    }
+
+    /// Returns the name as a string slice.
+    ///
+    /// # Returns
+    ///
+    /// The validated account name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What the supervisor does when a service's process exits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RestartPolicy {
+    /// Run once; used for setup tasks.
+    Never,
+    /// Restart only after a non-zero exit or a signal.
+    OnFailure,
+    /// Restart whenever the process exits.
+    Always,
+}
+
+/// A fully validated service definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceSpec {
+    /// Unique name, taken from the file stem.
+    pub name: ServiceName,
+    /// Program and arguments, run directly without a shell.
+    pub exec: Vec<String>,
+    /// Account the process runs as. Required, so privilege is always a
+    /// visible decision in the service file.
+    pub user: UserName,
+    /// Services that must be started before this one.
+    pub after: Vec<ServiceName>,
+    /// Behaviour when the process exits.
+    pub restart: RestartPolicy,
+}
+
+/// Why a service definition was rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpecError {
+    /// The file is not valid TOML or has missing, extra or mistyped keys.
+    Syntax(String),
+    /// A service name fails validation.
+    InvalidName(String),
+    /// The `user` value fails validation.
+    InvalidUser(String),
+    /// `exec` is empty, too long, or its program is not an absolute path.
+    InvalidExec(String),
+    /// `after` lists too many services.
+    TooManyDependencies(usize),
+}
+
+impl fmt::Display for SpecError {
+    /// Writes a one-line, log-friendly description.
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - Destination formatter.
+    ///
+    /// # Returns
+    ///
+    /// The formatter's result.
+    ///
+    /// # Errors
+    ///
+    /// Propagates formatter errors.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Syntax(detail) => write!(f, "syntax error: {detail}"),
+            Self::InvalidName(name) => write!(f, "invalid service name {name:?}"),
+            Self::InvalidUser(name) => write!(f, "invalid user name {name:?}"),
+            Self::InvalidExec(reason) => write!(f, "invalid exec: {reason}"),
+            Self::TooManyDependencies(count) => {
+                write!(f, "{count} dependencies listed, at most {MAX_AFTER} allowed")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SpecError {}
+
+/// The file's raw shape, before validation.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSpec {
+    exec: Vec<String>,
+    user: String,
+    #[serde(default)]
+    after: Vec<String>,
+    restart: RestartPolicy,
+}
+
+/// Parses and validates one service file.
+///
+/// # Arguments
+///
+/// * `name` - Service name, normally the file stem.
+/// * `text` - The file's contents.
+///
+/// # Returns
+///
+/// The validated service definition.
+///
+/// # Errors
+///
+/// Returns a `SpecError` describing the first problem found.
+pub fn parse_service(name: &str, text: &str) -> Result<ServiceSpec, SpecError> {
+    let name = ServiceName::new(name)?;
+    let raw: RawSpec = toml::from_str(text).map_err(|e| SpecError::Syntax(e.message().to_owned()))?;
+    validate_exec(&raw.exec)?;
+
+    if raw.after.len() > MAX_AFTER {
+        return Err(SpecError::TooManyDependencies(raw.after.len()));
+    }
+
+    let after = raw
+        .after
+        .iter()
+        .map(|dep| ServiceName::new(dep))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(ServiceSpec {
+        name,
+        exec: raw.exec,
+        user: UserName::new(&raw.user)?,
+        after,
+        restart: raw.restart,
+    })
+}
+
+/// Checks that an argv list is bounded and starts with an absolute path,
+/// so the program run never depends on `PATH`.
+///
+/// # Arguments
+///
+/// * `exec` - Program followed by its arguments.
+///
+/// # Errors
+///
+/// Returns `SpecError::InvalidExec` naming the first problem.
+fn validate_exec(exec: &[String]) -> Result<(), SpecError> {
+    let Some(program) = exec.first() else {
+        return Err(SpecError::InvalidExec("empty".to_owned()));
+    };
+
+    if !program.starts_with('/') {
+        return Err(SpecError::InvalidExec(format!("{program:?} is not an absolute path")));
+    }
+
+    if exec.len() > MAX_EXEC_ARGS {
+        return Err(SpecError::InvalidExec(format!("more than {MAX_EXEC_ARGS} arguments")));
+    }
+
+    let has_bad_arg = exec.iter().any(|arg| arg.len() > MAX_ARG_LEN || arg.contains('\0'));
+
+    if has_bad_arg {
+        return Err(SpecError::InvalidExec("argument too long or contains NUL".to_owned()));
+    }
+
+    Ok(())
+}
+
+/// Checks the shared name rule for services and users.
+///
+/// # Arguments
+///
+/// * `name` - Candidate name.
+///
+/// # Returns
+///
+/// `true` if the name is 1 to 32 characters of `a-z`, `0-9` and `-`,
+/// starting with a letter.
+fn is_valid_identifier(name: &str) -> bool {
+    let starts_with_letter = name.chars().next().is_some_and(|c| c.is_ascii_lowercase());
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+
+    starts_with_letter && name.len() <= MAX_NAME_LEN && name.chars().all(allowed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SSHD: &str = r#"
+        exec = ["/usr/sbin/dropbear", "-F", "-E", "-s"]
+        user = "root"
+        after = ["usb-gadget"]
+        restart = "always"
+    "#;
+
+    #[test]
+    fn parses_valid_service() {
+        let spec = parse_service("sshd", SSHD).unwrap();
+
+        assert_eq!(spec.name.as_str(), "sshd");
+        assert_eq!(spec.exec[0], "/usr/sbin/dropbear");
+        assert_eq!(spec.user.as_str(), "root");
+        assert_eq!(spec.after, vec![ServiceName::new("usb-gadget").unwrap()]);
+        assert_eq!(spec.restart, RestartPolicy::Always);
+    }
+
+    #[test]
+    fn after_defaults_to_empty() {
+        let text = "exec = [\"/bin/true\"]\nuser = \"root\"\nrestart = \"never\"";
+
+        assert!(parse_service("setup", text).unwrap().after.is_empty());
+    }
+
+    #[test]
+    fn rejects_unknown_keys() {
+        let text = format!("{SSHD}\nshell = true");
+
+        assert!(matches!(parse_service("sshd", &text), Err(SpecError::Syntax(_))));
+    }
+
+    #[test]
+    fn rejects_missing_user() {
+        let text = "exec = [\"/bin/true\"]\nrestart = \"never\"";
+
+        assert!(matches!(parse_service("x", text), Err(SpecError::Syntax(_))));
+    }
+
+    #[test]
+    fn rejects_relative_program() {
+        let text = "exec = [\"dropbear\"]\nuser = \"root\"\nrestart = \"never\"";
+
+        assert!(matches!(parse_service("x", text), Err(SpecError::InvalidExec(_))));
+    }
+
+    #[test]
+    fn rejects_empty_exec() {
+        let text = "exec = []\nuser = \"root\"\nrestart = \"never\"";
+
+        assert!(matches!(parse_service("x", text), Err(SpecError::InvalidExec(_))));
+    }
+
+    #[test]
+    fn rejects_bad_names() {
+        for bad in ["", "Sshd", "1abc", "../etc", "a b", "a/b", &"a".repeat(33)] {
+            assert!(ServiceName::new(bad).is_err(), "{bad:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn rejects_bad_dependency_name() {
+        let text = "exec = [\"/bin/true\"]\nuser = \"root\"\nafter = [\"../x\"]\nrestart = \"never\"";
+
+        assert!(matches!(parse_service("x", text), Err(SpecError::InvalidName(_))));
+    }
+
+    #[test]
+    fn rejects_numeric_user() {
+        let text = "exec = [\"/bin/true\"]\nuser = \"0\"\nrestart = \"never\"";
+
+        assert!(matches!(parse_service("x", text), Err(SpecError::InvalidUser(_))));
+    }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "sheen-service-spec"
+description = "Service definition format for the SheenOS supervisor"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true

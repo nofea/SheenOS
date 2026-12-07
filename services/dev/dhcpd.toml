@@ -1,0 +1,6 @@
+# Hands the PC an address on the USB link so `ssh root@172.16.42.1` works
+# without manual network setup.
+exec = ["/usr/sbin/udhcpd", "-f", "/etc/sheen/udhcpd-usb0.conf"]
+user = "root"
+after = ["usb-gadget"]
+restart = "always"

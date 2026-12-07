@@ -1,0 +1,5 @@
+# Creates the USB network gadget and gives the phone 172.16.42.1 on usb0.
+# Dev images only: the gadget is how the PC reaches SSH.
+exec = ["/bin/sh", "/usr/libexec/sheen/usb-gadget.sh"]
+user = "root"
+restart = "never"
