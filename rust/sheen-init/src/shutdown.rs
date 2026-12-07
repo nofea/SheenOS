@@ -3,6 +3,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use nix::mount::{mount, MsFlags};
 use nix::sys::reboot::{reboot, RebootMode};
 use nix::sys::signal::{kill, Signal};
 use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
@@ -50,6 +51,7 @@ pub fn run(supervisor: Option<Pid>, action: PowerAction) -> ! {
     let _ = kill(everyone, Signal::SIGKILL);
     wait_for_exit(None, STRAGGLER_GRACE);
     sync();
+    remount_root_read_only();
 
     let mode = match action {
         PowerAction::Reboot => RebootMode::RB_AUTOBOOT,
@@ -62,6 +64,18 @@ pub fn run(supervisor: Option<Pid>, action: PowerAction) -> ! {
     // PID 1 must never exit, or the kernel panics.
     loop {
         thread::sleep(Duration::from_secs(3600));
+    }
+}
+
+/// Remounts `/` read-only so ext4 is marked clean and the next boot needs no
+/// journal replay. Only possible once every other process has exited, since an
+/// open writable file makes the remount fail; a failure is logged, and the
+/// earlier `sync` has already flushed the data.
+fn remount_root_read_only() {
+    let flags = MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY;
+
+    if let Err(error) = mount(None::<&str>, "/", None::<&str>, flags, None::<&str>) {
+        crate::log(&format!("cannot remount / read-only: {error}"));
     }
 }
 
