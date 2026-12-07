@@ -11,7 +11,7 @@ allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
 confidence-threshold = 0.9
 
 [licenses.private]
-# Our own crates are not published and have no license yet (see specs/architecture.md).
+# Our own crates are not published and have no license yet (see docs/specs/architecture.md).
 ignore = true
 
 [bans]

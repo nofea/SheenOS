@@ -4,6 +4,7 @@ name = "sheen-supervisor"
 description = "SheenOS service supervisor: ordered start, restart, cgroups and logging"
 edition.workspace = true
 version.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 nix.workspace = true

@@ -1,46 +1,105 @@
 # SheenOS: guide for coding agents
 
-SheenOS is a Rust + Yocto daily-driver OS for the Google Pixel 3a (`sargo`).
+SheenOS is a Rust + Yocto daily-driver OS for one phone, the Google Pixel 3a (`sargo`: Snapdragon 670,
+eMMC, A/B partitions). It reuses the mainline kernel, firmware and the modem and audio daemons, and owns
+everything from PID 1 up. Read the specs before changing anything. This file only holds what you
+can't learn quickly from the code.
 
-## Read first
+## Specs (`docs/specs/`)
 
-- `specs/requirements.md`: what the OS must do (FR/NFR IDs)
-- `specs/architecture.md`: binding decisions, components, boot chain, open items
-- `specs/security.md`: threat model and secure-coding baseline
-- `specs/roadmap.md`: milestones and what's in progress
-- `specs/testing.md`: test layers and on-device checklists
+| File | Holds |
+|------|-------|
+| `requirements.md` | What the OS must do, as FR/NFR IDs with acceptance criteria |
+| `architecture.md` | **Binding** decisions (numbered table), components, boot chain, partitions, open items |
+| `security.md` | Threat model, secure-coding baseline, accepted and pending risks |
+| `roadmap.md` | Milestones M1–M9 and what's in progress |
+| `testing.md` | Test layers and on-device checklists |
 
-Specs cover the whole project. Update the existing file; don't add one per milestone.
-Never delete a decision row. Mark it superseded instead.
+- There is one spec of each kind for the whole project. Update the existing file; never add one per milestone.
+- Never delete a decision row. Mark it *Superseded by #N*. If a better design contradicts a decision, flag it to the owner before acting.
+- A change that adds a service, data store, daemon, production dependency or hosting change is a
+  system-level decision. Write a decision card and get it approved before building.
+
+## Status
+
+M1 (boot to own init + USB SSH): code, CI and recipes are done. The image build and first boot on the
+phone are pending. Nothing has run on the device yet, so every device assumption in
+`architecture.md` → *Assumptions* is still unproven.
+
+## Phone safety (hard rules)
+
+- Slot A holds postmarketOS, the fallback (NFR-01). SheenOS goes only to `boot_b` and `system_b`.
+- Never write the bootloader, `vbmeta_*`, `persist`, `modem_*` or EFS partitions, and never `fastboot oem lock`.
+  Losing EFS or modem data can permanently break calls.
+- Flashing is the owner's call: give the commands, don't run `fastboot flash` unprompted.
+- Fastboot mode: power off, then hold **Power + Volume Down**. Plug straight into the PC, not through a hub (the link drops).
 
 ## Layout
 
 | Path | Contents |
 |------|----------|
-| `rust/` | Cargo workspace: `sheen-init` (PID 1), `sheen-service-spec` (lib), `sheen-supervisor` |
-| `services/` | TOML service files shipped in images |
-| `meta-sheenos/` | Yocto layer: machine `sargo`, distro `sheenos`, kernel, images |
-| `kas/sargo.yml` | Pinned upstream layers |
-| `ci/` | Podman CI image, built from `devenv.nix` |
+| `rust/` | Cargo workspace: `sheen-init` (PID 1), `sheen-service-spec` (library), `sheen-supervisor` |
+| `services/dev/` | TOML service files for dev images, validated by `make services-check` |
+| `meta-sheenos/` | Yocto layer: machine `sargo`, distro `sheenos`, kernel, boot image class, images |
+| `kas/sargo.yml` | Upstream layers, pinned to commits |
+| `ci/` | Podman CI image, built from the same devenv files |
+| `docs/specs/` | The specs above |
+| `build/`, `layers/` | Yocto output and fetched layers (git-ignored) |
 
 ## Commands
 
-Enter the toolchain with `devenv shell`, then run `make help`. Before every commit:
+All tools come from devenv. Never install them on the host; add them to `devenv.nix` instead.
 
 ```sh
-make check   # fmt, clippy -D warnings, tests, service files, shellcheck, actionlint, cargo-deny, gitleaks
+devenv shell             # enter the toolchain (or prefix commands: devenv shell -- make check)
+make check               # before every commit: fmt, clippy -D warnings, tests, service files,
+                         # shellcheck, actionlint, cargo-deny, gitleaks
+make ci                  # the same checks in the podman CI image, as GitHub Actions runs them
+make parse               # quick bitbake parse in kas-container
+SHEEN_DEV_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub make build   # phone image; takes an hour or more
 ```
 
-`make ci` runs the same checks in the podman CI image. `make build` builds the phone image (hours).
+The build log is in `build/build.log` when the build runs in the background. Images land in
+`build/tmp/deploy/images/sargo/`.
+
+## Things that will bite you
+
+- **Two Rust versions.** devenv and CI use 1.100.1, but Yocto builds the image with **1.94.1**.
+  `rust-version = "1.94"` makes clippy flag newer std APIs. Don't raise it unless Yocto's Rust moves.
+- **Changing `rust/Cargo.lock` needs `make crates`.** bitbake fetches crates from
+  `meta-sheenos/recipes-sheenos/sheen-core/sheen-core-crates.inc`, and the image build fails without it.
+- **Yocto 6.0 "wrynose" has no `poky` branch.** It is bitbake 2.18 + openembedded-core, checked out
+  side by side under `layers/`.
+- **oe-core defaults** to systemd + usrmerge and about 20 features. `sheenos.conf` overrides that with
+  `INIT_MANAGER = "sheen"` and `DISTRO_FEATURES_DEFAULTS = ""` (decision 21). Add features one at a time.
+- **`kas-container build` needs `--repo-rw`.** externalsrc hashes the in-tree Rust source with `git write-tree`.
+- **Downloads in the build container can be corrupted or slow.** A checksum mismatch means a bad
+  download, not a wrong checksum: never "fix" a `SRC_URI` checksum. The Yocto source mirror is tried first.
+- **The kernel command line is forced in `files/sheen.cfg`** (`CONFIG_CMDLINE_FORCE`), because the
+  bootloader appends Android's `root=`. The root partition is set there, not in the machine config.
+- **Boot image:** header v0, DTB appended to `Image.gz`, no ramdisk (values from pmaports deviceinfo).
+- **Kernel:** sdm670-mainline tag `sdm670-v6.11.3` plus the pmaports config (`files/defconfig`). It is
+  out of support; moving to 7.x is the first follow-up after M1 boots.
 
 ## Code rules
 
-- Rust only for own code. rustdoc `///` on every function and type, with `# Arguments`, `# Returns` and
-  `# Errors` sections. Blank line before and after every `if`/`match`/loop block.
-- `unsafe` needs a `// SAFETY:` comment. Code between fork and exec must not allocate.
-- Validate external input where it enters, with explicit size limits.
-- Keep `sheen-init` tiny: no parsing and no config files.
-- New logic gets host unit tests first. Device-only code stays thin.
-- No new production dependency without a stated need. Pin it, and run `cargo deny`.
-- Never commit keys. The dev SSH key comes from `SHEEN_DEV_AUTHORIZED_KEYS` at build time.
-- Never write the bootloader, `persist`, `modem` or EFS partitions. Flash only slot B while slot A is the fallback.
+- **Rust** for all own code. Shell only for small glue scripts, which must pass shellcheck.
+- **Docs:** rustdoc `///` on every function and type, including private ones, with `# Arguments`,
+  `# Returns`, `# Errors` (and `# Panics`) sections. Inline comments explain *why*, never *what*.
+- **Layout:** rustfmt style (max width 120); one blank line before and after every `if`, `match`, loop
+  and block. In C-family languages, if any appear, use Allman braces.
+- **Design:** the simplest structure that works. Plain functions and data, no traits, layers or
+  generics without a concrete second use. One rule lives in one place.
+- **PID 1 stays tiny:** no parsing and no config files in `sheen-init`. Logic goes in the supervisor or a library.
+- **Testing:** split logic from I/O and test it on the host first. Device-only code stays thin and is
+  covered by the checklists in `testing.md`.
+- **Security baseline:**
+  - Validate external input where it enters, with explicit size limits.
+  - Start processes with argv vectors, never with shell strings.
+  - `unsafe` needs a `// SAFETY:` comment, and code between fork and exec must not allocate.
+  - No `unwrap` on external input.
+- **Dependencies:** a new production dependency needs a stated reason, and it must be maintained,
+  pinned and pass `cargo deny`.
+- **Secrets:** never commit keys. The dev SSH key comes from `SHEEN_DEV_AUTHORIZED_KEYS` at build time.
+  Release images get no remote shell (FR-12).
+- **Commits:** run `make check` first, keep one logical change per commit, and don't push unless asked.

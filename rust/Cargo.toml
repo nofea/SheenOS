@@ -5,6 +5,8 @@ members = ["sheen-init", "sheen-service-spec", "sheen-supervisor"]
 [workspace.package]
 edition = "2021"
 version = "0.1.0"
+# Yocto wrynose builds the image with Rust 1.94; clippy flags newer std APIs.
+rust-version = "1.94"
 
 [workspace.dependencies]
 nix = { version = "0.32", features = ["fs", "mount", "process", "reboot", "signal", "time", "user"] }
