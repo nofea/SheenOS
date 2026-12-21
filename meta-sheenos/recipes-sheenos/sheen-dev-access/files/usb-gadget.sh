@@ -34,7 +34,11 @@ if [ -z "$UDC" ] || [ "$UDC" = "*" ]; then
     exit 1
 fi
 
-echo "$UDC" > "$GADGET/UDC"
+# After a supervisor restart the gadget is still bound, and binding it again
+# fails with EBUSY, which would keep udhcpd and dropbear from starting.
+if [ "$(cat "$GADGET/UDC")" != "$UDC" ]; then
+    echo "$UDC" > "$GADGET/UDC"
+fi
 
 # usb0 is the first gadget network interface; udhcpd-usb0.conf uses the same name.
 # Re-running after a supervisor restart finds the address already set.
