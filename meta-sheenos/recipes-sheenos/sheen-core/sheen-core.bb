@@ -10,13 +10,18 @@ EXTERNALSRC_BUILD = "${B}"
 
 # Crate sources, generated with: bitbake -c update_crates sheen-core
 # (do_compile has no network access, so every crate must be fetched up front.)
-include sheen-core-crates.inc
+require sheen-core-crates.inc
 
-CARGO_INSTALL_DIR = "${D}${sbindir}"
-
+# The cargo class installs into ${bindir}; system daemons belong in ${sbindir},
+# where sheen-init looks for the supervisor and /sbin/init points.
 do_install:append() {
-    install -d ${D}${base_sbindir} ${D}${sysconfdir}/sheen/services
+    install -d ${D}${sbindir} ${D}${base_sbindir} ${D}${sysconfdir}/sheen/services
+    mv ${D}${bindir}/sheen-init ${D}${bindir}/sheen-supervisor ${D}${sbindir}/
+    rmdir ${D}${bindir}
     ln -sf ${sbindir}/sheen-init ${D}${base_sbindir}/init
+
+    # A dangling /sbin/init means a kernel panic on the phone; fail the build instead.
+    test -x ${D}$(readlink ${D}${base_sbindir}/init) || bbfatal "/sbin/init does not point at an executable"
 }
 
 FILES:${PN} += "${base_sbindir}/init ${sysconfdir}/sheen"

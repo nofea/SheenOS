@@ -1,0 +1,7 @@
+# Only the devenv inputs and ci/ go into the CI image; the source is mounted at run time.
+*
+!devenv.nix
+!devenv.yaml
+!devenv.lock
+!rust-toolchain.toml
+!ci/

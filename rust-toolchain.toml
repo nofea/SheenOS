@@ -1,0 +1,6 @@
+# One Rust version for the devenv, the CI container and Yocto's cross build checks.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["aarch64-unknown-linux-musl"]
+profile = "minimal"

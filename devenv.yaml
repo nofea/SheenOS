@@ -1,0 +1,9 @@
+# Inputs for devenv.nix. `devenv update` refreshes devenv.lock, which pins them.
+inputs:
+  nixpkgs:
+    url: github:cachix/devenv-nixpkgs/rolling
+  rust-overlay:
+    url: github:oxalica/rust-overlay
+    inputs:
+      nixpkgs:
+        follows: nixpkgs

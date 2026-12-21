@@ -1,7 +1,6 @@
-# Build: kas build kas/sargo.yml
-# Upstream layers are pinned by branch for now.
-# TODO(first build): replace each branch with the exact commit hash that built
-# successfully, so builds are reproducible.
+# Build: `make build` (runs `kas-container build kas/sargo.yml` with podman).
+# Yocto 6.0 "wrynose" LTS. Every upstream repo is pinned to a commit so builds
+# are reproducible; bump them together with `git ls-remote <url> <branch>`.
 header:
   version: 14
 
@@ -14,16 +13,30 @@ repos:
     layers:
       meta-sheenos:
 
-  poky:
-    url: https://git.yoctoproject.org/poky
-    # Wrynose 6.0 is the current LTS (until Apr 2030). Branch name unverified.
+  # oe-init-build-env expects bitbake next to openembedded-core.
+  bitbake:
+    url: https://git.openembedded.org/bitbake
+    branch: "2.18"
+    commit: 6e260eb6ab1631607ea414d9ff8ede1155faa5d9
+    path: layers/bitbake
+    layers:
+      .: disabled
+
+  openembedded-core:
+    url: https://git.openembedded.org/openembedded-core
     branch: wrynose
+    commit: 1dc4b90903b014a610c753ce0cc65b343a17796b
+    path: layers/openembedded-core
     layers:
       meta:
-      meta-poky:
 
-# Public key allowed to SSH into dev images, read from your shell environment
-# so no key is ever committed: export SHEEN_DEV_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub
-# kas passes listed variables through to bitbake.
-env:
-  SHEEN_DEV_AUTHORIZED_KEYS: ""
+local_conf_header:
+  sheenos: |
+    # Public key allowed to SSH into dev images. `make build` copies it here
+    # from $SHEEN_DEV_AUTHORIZED_KEYS, so no key is ever committed.
+    SHEEN_DEV_AUTHORIZED_KEYS = "${TOPDIR}/dev-authorized_keys"
+
+    # Try the Yocto source mirror first; it serves the exact tarballs every
+    # recipe's checksum expects, and falls back to upstream when missing.
+    SOURCE_MIRROR_URL = "https://downloads.yoctoproject.org/mirror/sources/"
+    INHERIT += "own-mirrors"

@@ -35,8 +35,13 @@ pub struct Loaded {
 ///
 /// Returns the I/O error if the directory itself cannot be read.
 pub fn load_dir(dir: &Path) -> io::Result<Loaded> {
-    let mut loaded = Loaded { specs: Vec::new(), problems: Vec::new() };
-    let mut paths: Vec<_> = fs::read_dir(dir)?.filter_map(|entry| entry.ok().map(|e| e.path())).collect();
+    let mut loaded = Loaded {
+        specs: Vec::new(),
+        problems: Vec::new(),
+    };
+    let mut paths: Vec<_> = fs::read_dir(dir)?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .collect();
     paths.sort();
 
     for path in paths {
@@ -68,13 +73,18 @@ pub fn load_dir(dir: &Path) -> io::Result<Loaded> {
 /// Returns a message if the file is unreadable, too large, not UTF-8, or
 /// fails validation.
 fn load_file(path: &Path) -> Result<ServiceSpec, String> {
-    let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("file name is not UTF-8")?;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("file name is not UTF-8")?;
     let file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut text = String::new();
 
     // Read one byte past the limit to detect oversized files without
     // trusting the size reported by metadata.
-    file.take(MAX_FILE_SIZE + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    file.take(MAX_FILE_SIZE + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| e.to_string())?;
 
     if text.len() as u64 > MAX_FILE_SIZE {
         return Err(format!("larger than {MAX_FILE_SIZE} bytes"));
@@ -97,7 +107,11 @@ mod tests {
     #[test]
     fn loads_good_files_and_reports_bad_ones() {
         let dir = temp_dir("mixed");
-        fs::write(dir.join("good.toml"), "exec = [\"/bin/true\"]\nuser = \"root\"\nrestart = \"never\"").unwrap();
+        fs::write(
+            dir.join("good.toml"),
+            "exec = [\"/bin/true\"]\nuser = \"root\"\nrestart = \"never\"",
+        )
+        .unwrap();
         fs::write(dir.join("bad.toml"), "exec = \"oops\"").unwrap();
         fs::write(dir.join("README.md"), "ignored").unwrap();
 

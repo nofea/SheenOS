@@ -25,19 +25,54 @@ const NO_DEV_SUID: MsFlags = MsFlags::MS_NOSUID.union(MsFlags::MS_NODEV);
 
 /// Mounts in order; later entries live inside earlier ones.
 const EARLY_MOUNTS: &[EarlyMount] = &[
-    EarlyMount { fstype: "proc", target: "/proc", flags: NO_EXEC_DEV_SUID, options: "hidepid=invisible" },
-    EarlyMount { fstype: "sysfs", target: "/sys", flags: NO_EXEC_DEV_SUID, options: "" },
-    EarlyMount { fstype: "cgroup2", target: "/sys/fs/cgroup", flags: NO_EXEC_DEV_SUID, options: "nsdelegate" },
-    EarlyMount { fstype: "devtmpfs", target: "/dev", flags: MsFlags::MS_NOSUID, options: "mode=0755" },
+    EarlyMount {
+        fstype: "proc",
+        target: "/proc",
+        flags: NO_EXEC_DEV_SUID,
+        options: "hidepid=invisible",
+    },
+    EarlyMount {
+        fstype: "sysfs",
+        target: "/sys",
+        flags: NO_EXEC_DEV_SUID,
+        options: "",
+    },
+    EarlyMount {
+        fstype: "cgroup2",
+        target: "/sys/fs/cgroup",
+        flags: NO_EXEC_DEV_SUID,
+        options: "nsdelegate",
+    },
+    EarlyMount {
+        fstype: "devtmpfs",
+        target: "/dev",
+        flags: MsFlags::MS_NOSUID,
+        options: "mode=0755",
+    },
     EarlyMount {
         fstype: "devpts",
         target: "/dev/pts",
         flags: MsFlags::MS_NOSUID.union(MsFlags::MS_NOEXEC),
         options: "gid=5,mode=0620,ptmxmode=0666",
     },
-    EarlyMount { fstype: "tmpfs", target: "/dev/shm", flags: NO_DEV_SUID, options: "mode=1777" },
-    EarlyMount { fstype: "tmpfs", target: "/run", flags: NO_DEV_SUID, options: "mode=0755" },
-    EarlyMount { fstype: "tmpfs", target: "/tmp", flags: NO_DEV_SUID, options: "mode=1777" },
+    EarlyMount {
+        fstype: "tmpfs",
+        target: "/dev/shm",
+        flags: NO_DEV_SUID,
+        options: "mode=1777",
+    },
+    EarlyMount {
+        fstype: "tmpfs",
+        target: "/run",
+        flags: NO_DEV_SUID,
+        options: "mode=0755",
+    },
+    EarlyMount {
+        fstype: "tmpfs",
+        target: "/tmp",
+        flags: NO_DEV_SUID,
+        options: "mode=1777",
+    },
 ];
 
 /// Mounts every early filesystem. Failures are logged, not fatal: a phone
@@ -69,7 +104,13 @@ fn mount_one(entry: &EarlyMount) -> Result<(), Errno> {
 
     let options = (!entry.options.is_empty()).then_some(entry.options);
 
-    match mount(Some(entry.fstype), entry.target, Some(entry.fstype), entry.flags, options) {
+    match mount(
+        Some(entry.fstype),
+        entry.target,
+        Some(entry.fstype),
+        entry.flags,
+        options,
+    ) {
         Ok(()) | Err(Errno::EBUSY) => Ok(()),
         Err(error) => Err(error),
     }

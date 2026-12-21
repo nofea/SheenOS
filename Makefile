@@ -1,44 +1,90 @@
 # SheenOS developer commands. Run `make help` for the list.
+# Host tools come from `devenv shell`; `make ci` runs the checks in the podman CI image.
 
-CARGO      := cargo --manifest-path rust/Cargo.toml
-KAS_FILE   := kas/sargo.yml
-DEPLOY     := build/tmp/deploy/images/sargo
-BOOT_IMG   := $(DEPLOY)/sheenos-image-dev-sargo-boot.img
-ROOTFS_IMG := $(DEPLOY)/sheenos-image-dev-sargo.rootfs.ext4
+RUST_DIR    := rust
+KAS_FILE    := kas/sargo.yml
+DEPLOY      := build/tmp/deploy/images/sargo
+BOOT_IMG    := $(DEPLOY)/sheenos-image-dev-sargo-boot.img
+RAMBOOT_IMG := $(DEPLOY)/sheenos-image-dev-sargo-ramboot.img
+ROOTFS_IMG  := $(DEPLOY)/sheenos-image-dev-sargo.rootfs.ext4
+CI_IMAGE    := localhost/sheenos-ci:latest
+KAS_RUN     := KAS_CONTAINER_ENGINE=podman kas-container
 
-.PHONY: help test lint fmt check build boot-ram flash-b
+.PHONY: help test lint fmt fmt-check services-check script-check security check ci dev-key parse crates build boot-ram install-b flash-b
 
 help:
-	@echo "test      run Rust unit tests"
-	@echo "lint      clippy with warnings as errors"
-	@echo "fmt       format Rust code"
-	@echo "check     fmt check + lint + tests + validate service files"
-	@echo "build     build the phone image with kas/Yocto"
-	@echo "boot-ram  boot the built kernel once without flashing (rootfs must already be on system_b)"
-	@echo "flash-b   flash boot_b + system_b and switch to slot B (slot A stays as fallback)"
+	@echo "test            run Rust unit tests"
+	@echo "lint            clippy with warnings as errors"
+	@echo "fmt             format Rust and TOML files"
+	@echo "fmt-check       fail if anything is not formatted"
+	@echo "services-check  validate the service files shipped in images"
+	@echo "script-check    lint shell scripts and the CI workflow"
+	@echo "security        dependency advisories, licenses and secret scan"
+	@echo "check           everything above; what CI runs"
+	@echo "ci              run 'make check' inside the podman CI image"
+	@echo "parse           parse all Yocto recipes in kas-container (fast)"
+	@echo "crates          regenerate the Rust crate list for the sheen-core recipe"
+	@echo "build           build the phone image in kas-container (long)"
+	@echo "boot-ram        boot the whole OS once from RAM; writes nothing (phone in fastboot)"
+	@echo "install-b       write the rootfs to system_b over SSH (phone running boot-ram)"
+	@echo "flash-b         flash boot_b, switch to slot B and reboot (phone in fastboot, after install-b)"
 
 test:
-	$(CARGO) test --workspace
+	cd $(RUST_DIR) && cargo test --workspace --locked
 
 lint:
-	$(CARGO) clippy --workspace --all-targets -- -D warnings
+	cd $(RUST_DIR) && cargo clippy --workspace --all-targets --locked -- -D warnings
 
 fmt:
-	$(CARGO) fmt --all
+	cd $(RUST_DIR) && cargo fmt --all
+	taplo fmt
 
-check:
-	$(CARGO) fmt --all -- --check
-	$(MAKE) lint test
-	$(CARGO) run --quiet -p sheen-supervisor -- --check services/dev
+fmt-check:
+	cd $(RUST_DIR) && cargo fmt --all -- --check
+	taplo fmt --check
 
-build:
-	kas build $(KAS_FILE)
+services-check:
+	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/dev
 
+script-check:
+	shellcheck meta-sheenos/recipes-sheenos/*/files/*.sh ci/*.sh scripts/*.sh
+	actionlint
+
+security:
+	cd $(RUST_DIR) && cargo deny --locked check
+	gitleaks git --no-banner --redact .
+
+check: fmt-check lint test services-check script-check security
+
+ci:
+	podman build --tag $(CI_IMAGE) --file ci/Containerfile .
+	podman run --rm --volume "$(CURDIR)":/src:Z --workdir /src $(CI_IMAGE)
+
+# The dev image needs your SSH public key; it is copied into the build dir,
+# which kas-container mounts, and never committed.
+dev-key:
+	@test -n "$(SHEEN_DEV_AUTHORIZED_KEYS)" || { echo "export SHEEN_DEV_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub"; exit 1; }
+	@! grep -q "PRIVATE KEY" "$(SHEEN_DEV_AUTHORIZED_KEYS)" || { echo "$(SHEEN_DEV_AUTHORIZED_KEYS) is a private key; use the .pub file"; exit 1; }
+	install -D -m 0644 "$(SHEEN_DEV_AUTHORIZED_KEYS)" build/dev-authorized_keys
+
+parse:
+	$(KAS_RUN) shell $(KAS_FILE) -c "bitbake -p"
+
+crates:
+	$(KAS_RUN) shell $(KAS_FILE) -c "bitbake -c update_crates sheen-core"
+
+build: dev-key
+	$(KAS_RUN) --repo-rw build $(KAS_FILE)
+
+# The bootloader refuses to flash system_b (a retrofit dynamic partition), so
+# the rootfs is installed from a RAM-booted system instead (decision 23).
 boot-ram:
-	fastboot boot $(BOOT_IMG)
+	fastboot boot $(RAMBOOT_IMG)
+
+install-b:
+	scripts/install-system-b.sh $(ROOTFS_IMG)
 
 flash-b:
-	fastboot flash system_b $(ROOTFS_IMG)
 	fastboot flash boot_b $(BOOT_IMG)
 	fastboot set_active b
 	fastboot reboot

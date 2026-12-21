@@ -1,8 +1,10 @@
 [package]
+publish = false
 name = "sheen-init"
 description = "SheenOS PID 1: mounts early filesystems, reaps orphans, keeps the supervisor running"
 edition.workspace = true
 version.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 nix.workspace = true

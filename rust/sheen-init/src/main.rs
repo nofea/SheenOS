@@ -11,6 +11,7 @@
 mod mounts;
 mod shutdown;
 
+use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -50,16 +51,22 @@ impl SupervisorProcess {
     ///
     /// A tracker ready for the first `start`.
     fn new() -> Self {
-        Self { pid: None, started_at: Instant::now(), restart_delay: MIN_RESTART_DELAY }
+        Self {
+            pid: None,
+            started_at: Instant::now(),
+            restart_delay: MIN_RESTART_DELAY,
+        }
     }
 
     /// Starts the supervisor. A failure is logged and schedules a retry.
     fn start(&mut self) {
         self.started_at = Instant::now();
 
-        // std resets the signal mask in the child, so the supervisor does not
-        // inherit the signals blocked here.
-        match Command::new(SUPERVISOR_PATH).env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").spawn() {
+        let mut command = Command::new(SUPERVISOR_PATH);
+        command.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
+        unblock_signals_on_exec(&mut command);
+
+        match command.spawn() {
             Ok(child) => {
                 let pid = Pid::from_raw(child.id() as i32);
                 log(&format!("started supervisor, pid {pid}"));
@@ -125,7 +132,13 @@ fn main() {
 fn block_handled_signals() -> SigSet {
     let mut signals = SigSet::empty();
 
-    for signal in [Signal::SIGALRM, Signal::SIGCHLD, Signal::SIGTERM, Signal::SIGINT, Signal::SIGUSR2] {
+    for signal in [
+        Signal::SIGALRM,
+        Signal::SIGCHLD,
+        Signal::SIGTERM,
+        Signal::SIGINT,
+        Signal::SIGUSR2,
+    ] {
         signals.add(signal);
     }
 
@@ -134,6 +147,30 @@ fn block_handled_signals() -> SigSet {
     }
 
     signals
+}
+
+/// Makes the child of `command` clear its signal mask before exec.
+///
+/// The mask survives fork and exec, and std does not reset it (only the
+/// `SIGPIPE` disposition). Without this the supervisor, and every service it
+/// starts, would run with `SIGCHLD` and `SIGTERM` blocked: dropbear would
+/// never see its session commands exit, and the supervisor's stop handler
+/// would never run.
+///
+/// # Arguments
+///
+/// * `command` - The command to adjust; takes effect at `spawn`.
+fn unblock_signals_on_exec(command: &mut Command) {
+    // SAFETY: the closure runs in the forked child, where only
+    // async-signal-safe calls are allowed. It builds an empty sigset on the
+    // stack and calls sigprocmask(2), which is async-signal-safe; nothing
+    // allocates or takes a lock.
+    unsafe {
+        command.pre_exec(|| {
+            nix::sys::signal::sigprocmask(SigmaskHow::SIG_SETMASK, Some(&SigSet::empty()), None)
+                .map_err(std::io::Error::from)
+        });
+    }
 }
 
 /// Reaps every exited child. `SIGCHLD` signals merge while blocked, so one
@@ -166,4 +203,66 @@ fn reap_children(supervisor: &mut SupervisorProcess) {
 /// * `message` - Text to log, without a trailing newline.
 fn log(message: &str) {
     eprintln!("sheen-init: {message}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs `cat /proc/self/status` from a thread that blocks the signals PID 1
+    /// blocks, and returns the child's `SigBlk` mask.
+    ///
+    /// # Arguments
+    ///
+    /// * `unblock` - Whether to apply `unblock_signals_on_exec` to the command.
+    ///
+    /// # Returns
+    ///
+    /// The child's blocked-signal mask as printed by the kernel (hex).
+    ///
+    /// # Panics
+    ///
+    /// If the thread, the child or the status parsing fails.
+    fn child_blocked_mask(unblock: bool) -> String {
+        std::thread::spawn(move || {
+            // Each test thread has its own mask, so this does not leak into
+            // other tests.
+            let mut signals = SigSet::empty();
+            signals.add(Signal::SIGCHLD);
+            signals.add(Signal::SIGTERM);
+            signals.thread_block().expect("block signals");
+
+            let mut command = Command::new("cat");
+            command.arg("/proc/self/status");
+
+            if unblock {
+                unblock_signals_on_exec(&mut command);
+            }
+
+            let output = command.output().expect("run cat");
+            let status = String::from_utf8(output.stdout).expect("utf-8 status");
+
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("SigBlk:"))
+                .expect("SigBlk line")
+                .trim()
+                .to_string()
+        })
+        .join()
+        .expect("test thread")
+    }
+
+    /// Shows the bug found on the phone: without the reset, a child inherits
+    /// the blocked mask (std does not clear it).
+    #[test]
+    fn blocked_signals_leak_into_children_without_the_reset() {
+        assert_ne!(child_blocked_mask(false), "0000000000000000");
+    }
+
+    /// The supervisor, and so every service, starts with no signals blocked.
+    #[test]
+    fn supervisor_starts_with_no_blocked_signals() {
+        assert_eq!(child_blocked_mask(true), "0000000000000000");
+    }
 }
