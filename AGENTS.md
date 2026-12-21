@@ -22,9 +22,9 @@ can't learn quickly from the code.
 
 ## Status
 
-M1 (boot to own init + USB SSH): `make build` produces a verified `boot.img` and rootfs (2026-12-07).
-The first boot on the phone is pending. Nothing has run on the device yet, so every device assumption in
-`architecture.md` → *Assumptions* is still unproven.
+M1 (boot to own init + USB SSH): first boot on the phone 2026-12-21, from RAM and from `boot_b` +
+`system_b`. testing.md M1 checks 2–13 pass. Install flow: `make boot-ram`, `make install-b`, then
+`make flash-b` (decision 23).
 
 ## Phone safety (hard rules)
 
@@ -43,6 +43,7 @@ The first boot on the phone is pending. Nothing has run on the device yet, so ev
 | `meta-sheenos/` | Yocto layer: machine `sargo`, distro `sheenos`, kernel, boot image class, images |
 | `kas/sargo.yml` | Upstream layers, pinned to commits |
 | `ci/` | Podman CI image, built from the same devenv files |
+| `scripts/` | Host-side glue scripts (`install-system-b.sh`), shellchecked by `make check` |
 | `docs/specs/` | The specs above |
 | `build/`, `layers/` | Yocto output and fetched layers (git-ignored) |
 
@@ -81,7 +82,11 @@ The build log is in `build/build.log` when the build runs in the background. Ima
   fails the build if `/sbin/init` would dangle. Check new binaries' paths in the image, not just the recipe.
 - **Root's home is `/home/root`** (oe-core default), so the dev SSH key is at `/home/root/.ssh/authorized_keys`.
 - **The dev rootfs is mounted read-write** (decision 22) until dm-verity arrives at M6.
-- **Boot image:** header v0, DTB appended to `Image.gz`, no ramdisk (values from pmaports deviceinfo).
+- **Boot image:** header v0, DTB appended to `Image.gz` (values from pmaports deviceinfo), and an
+  **empty ramdisk**: without one the bootloader silently boots the other slot. The `-ramboot.img`
+  variant carries the whole rootfs as its ramdisk, for `fastboot boot` only.
+- **The bootloader can't flash `system_a`/`system_b`** (retrofit dynamic partitions). Write them raw with
+  `make install-b` from a RAM-booted phone, never through fastbootd.
 - **Kernel:** sdm670-mainline tag `sdm670-v6.11.3` plus the pmaports config (`files/defconfig`). It is
   out of support; moving to 7.x is the first follow-up after M1 boots.
 

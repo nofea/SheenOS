@@ -1,15 +1,16 @@
 # SheenOS developer commands. Run `make help` for the list.
 # Host tools come from `devenv shell`; `make ci` runs the checks in the podman CI image.
 
-RUST_DIR   := rust
-KAS_FILE   := kas/sargo.yml
-DEPLOY     := build/tmp/deploy/images/sargo
-BOOT_IMG   := $(DEPLOY)/sheenos-image-dev-sargo-boot.img
-ROOTFS_IMG := $(DEPLOY)/sheenos-image-dev-sargo.rootfs.ext4
-CI_IMAGE   := localhost/sheenos-ci:latest
-KAS_RUN    := KAS_CONTAINER_ENGINE=podman kas-container
+RUST_DIR    := rust
+KAS_FILE    := kas/sargo.yml
+DEPLOY      := build/tmp/deploy/images/sargo
+BOOT_IMG    := $(DEPLOY)/sheenos-image-dev-sargo-boot.img
+RAMBOOT_IMG := $(DEPLOY)/sheenos-image-dev-sargo-ramboot.img
+ROOTFS_IMG  := $(DEPLOY)/sheenos-image-dev-sargo.rootfs.ext4
+CI_IMAGE    := localhost/sheenos-ci:latest
+KAS_RUN     := KAS_CONTAINER_ENGINE=podman kas-container
 
-.PHONY: help test lint fmt fmt-check services-check script-check security check ci dev-key parse crates build boot-ram flash-b
+.PHONY: help test lint fmt fmt-check services-check script-check security check ci dev-key parse crates build boot-ram install-b flash-b
 
 help:
 	@echo "test            run Rust unit tests"
@@ -24,8 +25,9 @@ help:
 	@echo "parse           parse all Yocto recipes in kas-container (fast)"
 	@echo "crates          regenerate the Rust crate list for the sheen-core recipe"
 	@echo "build           build the phone image in kas-container (long)"
-	@echo "boot-ram        boot the built kernel once without flashing (rootfs must already be on system_b)"
-	@echo "flash-b         flash boot_b + system_b and switch to slot B (slot A stays as fallback)"
+	@echo "boot-ram        boot the whole OS once from RAM; writes nothing (phone in fastboot)"
+	@echo "install-b       write the rootfs to system_b over SSH (phone running boot-ram)"
+	@echo "flash-b         flash boot_b, switch to slot B and reboot (phone in fastboot, after install-b)"
 
 test:
 	cd $(RUST_DIR) && cargo test --workspace --locked
@@ -45,7 +47,7 @@ services-check:
 	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/dev
 
 script-check:
-	shellcheck meta-sheenos/recipes-sheenos/*/files/*.sh ci/*.sh
+	shellcheck meta-sheenos/recipes-sheenos/*/files/*.sh ci/*.sh scripts/*.sh
 	actionlint
 
 security:
@@ -74,11 +76,15 @@ crates:
 build: dev-key
 	$(KAS_RUN) --repo-rw build $(KAS_FILE)
 
+# The bootloader refuses to flash system_b (a retrofit dynamic partition), so
+# the rootfs is installed from a RAM-booted system instead (decision 23).
 boot-ram:
-	fastboot boot $(BOOT_IMG)
+	fastboot boot $(RAMBOOT_IMG)
+
+install-b:
+	scripts/install-system-b.sh $(ROOTFS_IMG)
 
 flash-b:
-	fastboot flash system_b $(ROOTFS_IMG)
 	fastboot flash boot_b $(BOOT_IMG)
 	fastboot set_active b
 	fastboot reboot

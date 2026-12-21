@@ -31,11 +31,14 @@ plugged **directly** into the PC, not through a hub. `fastboot devices` lists it
 
 ### M1
 
-Boot without flashing first, then flash slot B. Slot A (postmarketOS) stays as the fallback.
+Boot from RAM first, then install slot B. Only `boot_b` and `system_b` are written.
 
 1. `export SHEEN_DEV_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub && make build`
-2. First boot. `make boot-ram` boots the kernel from RAM, but the rootfs must already be on `system_b`,
-   so for the very first boot run `make flash-b` (flashes `system_b` + `boot_b`, sets slot B active, reboots).
+2. `make boot-ram` boots the whole OS from RAM and writes nothing. Run checks 1–12 here first.
+3. `make install-b` writes the rootfs to `system_b` over SSH and verifies it (the bootloader refuses
+   to flash `system_b`, decision 23).
+4. Put the phone back in fastboot, then `make flash-b` (flashes `boot_b`, sets slot B active, reboots).
+   Run checks 1–13 again on the installed system.
 
 | # | Check | Expected | Req |
 |---|-------|----------|-----|

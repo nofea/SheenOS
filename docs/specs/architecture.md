@@ -40,6 +40,7 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 20 | Service cgroups | Each service joins `/sys/fs/cgroup/<name>` between fork and exec, through a `cgroup.procs` fd the supervisor opened | Nothing a service forks can escape its cgroup. Simpler than `clone3`, which std doesn't expose. Delegated decision |
 | 21 | Distro features | `INIT_MANAGER = "sheen"` (own include in `meta-sheenos`) and `DISTRO_FEATURES_DEFAULTS = ""`; `DISTRO_FEATURES` lists every feature explicitly | oe-core wrynose defaults to systemd + usrmerge plus x11, bluetooth, ptest and more, which pulled systemd into a system that doesn't use it. Delegated decision |
 | 22 | Dev rootfs mount | Read-write until M6; `sheen-init` remounts `/` read-only at shutdown. Decision 9's read-only rootfs arrives with dm-verity at M6 | dropbear must generate and keep its host key on the phone. A build-time key would put a private key in every artifact, and a per-boot key on tmpfs teaches ignoring host-key warnings. Chosen by the owner |
+| 23 | Installing the rootfs | The build also makes a RAM-boot image (`-ramboot.img`: same kernel, the whole rootfs as a cpio.gz ramdisk). `fastboot boot` runs it without writing anything, and `scripts/install-system-b.sh` writes the ext4 image raw to `system_b` over SSH and reads it back to verify. The bootloader flashes only `boot_b` | The bootloader refuses to flash `system_b` ("Partition should be flashed in fastbootd", 2026-12-21), and fastbootd would write it as a logical partition, not the raw ext4 that `root=PARTLABEL=system_b` mounts. The RAM boot also tests the whole OS without flashing. Its dropbear host key changes every boot, so the installer alone skips host-key checking (link is a direct USB cable). Chosen by the owner |
 
 ## Components
 
@@ -99,14 +100,18 @@ other dependency counts as ready while it is running.
 
 ```
 Android bootloader (unlocked)
-  -> boot_b: Android boot image v0, Image.gz with sdm670-google-sargo.dtb appended, no ramdisk
+  -> boot_b: Android boot image v0, Image.gz with sdm670-google-sargo.dtb appended, empty ramdisk
   -> kernel, forced cmdline: root=PARTLABEL=system_b rootfstype=ext4 rootwait rw init=/sbin/init console=tty0
+     (the empty ramdisk has no /init, so the kernel mounts root=. RAM boot, decision 23: the ramdisk
+      holds the rootfs and the kernel runs its /init -> /sbin/init instead)
   -> /sbin/init = sheen-init (PID 1): mounts /proc /sys /dev /run /tmp, cgroup2
   -> /usr/sbin/sheen-supervisor -> /etc/sheen/services/*.toml
        usb-gadget (runs once) -> udhcpd, dropbear (key only)
 ```
 Boot image layout comes from pmaports `device-google-sargo/deviceinfo`: page size 4096, base 0,
-kernel offset 0x8000, ramdisk offset 0x1000000, tags offset 0x100, appended DTB.
+kernel offset 0x8000, ramdisk offset 0x1000000, tags offset 0x100, appended DTB. The bootloader needs a
+ramdisk: given an image without one, it silently boots the other slot instead (2026-12-21), so `boot.img`
+carries an empty cpio archive.
 
 ## Partition layout
 
@@ -118,7 +123,11 @@ kernel offset 0x8000, ramdisk offset 0x1000000, tags offset 0x100, appended DTB.
 | `vbmeta_*`, `modem_*`, `persist`, EFS, bootloader | never written | never written (NFR-01). The modem firmware is read from them (M3) |
 
 `system_a`/`system_b` are the retrofit dynamic-partition "super" halves (`mmcblk0p68/69`). The bootloader's
-fastboot writes them as raw partitions.
+fastboot refuses to write them (verified 2026-12-21), so `system_b` is written raw from a RAM-booted
+SheenOS (decision 23). That overwrites slot B's dynamic-partition metadata, which only Android uses.
+
+postmarketOS is on `boot_a`, with its rootfs outside `system_b`: it still boots after `system_b` was
+overwritten (2026-12-21). The owner can't log in to it, but it proves slot A boots (NFR-01).
 
 ## Data flow
 
@@ -133,16 +142,18 @@ fastboot writes them as raw partitions.
 devenv shell  ──► make check (fmt, clippy, tests, service files, shellcheck, actionlint, cargo-deny, gitleaks)
 make ci       ──► the same, inside the podman image ci/Containerfile   ◄── GitHub Actions on every push and PR
 make build    ──► kas-container (podman) ──► build/tmp/deploy/images/sargo/{boot.img, rootfs.ext4}
-make boot-ram / make flash-b ──► fastboot over USB
+make boot-ram ──► fastboot boot (whole OS in RAM) ──► make install-b (system_b over SSH)
+make flash-b  ──► fastboot flash boot_b, set_active b
 ```
 
 ## Assumptions
 
 | Assumption | Revisit when |
 |------------|--------------|
-| The bootloader accepts a header-v0 boot image with an appended DTB on slot B, as it does for pmOS | M1 first boot |
-| The unlocked bootloader boots slot B with a stock `vbmeta_b` (orange state, warning only) | M1 first boot fails at AVB |
-| No initramfs is needed: eMMC, ext4, USB gadget and simplefb are built into the kernel | Any M1 boot failure before init |
+| ~~The bootloader accepts a header-v0 boot image with an appended DTB on slot B~~ Verified 2026-12-21, but only with a ramdisk (see *Boot chain*) | — |
+| ~~The unlocked bootloader boots slot B with a stock `vbmeta_b`~~ Verified 2026-12-21 | — |
+| ~~No initramfs is needed: eMMC, ext4, USB gadget are built into the kernel~~ Verified 2026-12-21 (empty ramdisk, root from `system_b`) | — |
+| ~~`fastboot boot` runs a header-v0 image with the rootfs as its ramdisk~~ Verified 2026-12-21 | — |
 
 ## Open items and risks
 
