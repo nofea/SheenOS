@@ -140,7 +140,7 @@ overwritten (2026-12-21). The owner can't log in to it, but it proves slot A boo
 
 ```
 devenv shell  ──► make check (fmt, clippy, tests, service files, shellcheck, actionlint, cargo-deny, gitleaks)
-make ci       ──► the same, inside the podman image ci/Containerfile   ◄── GitHub Actions on every push and PR
+make ci       ──► the same, inside the podman image ci/Containerfile   ◄── GitHub Actions on every push
 make build    ──► kas-container (podman) ──► build/tmp/deploy/images/sargo/{boot.img, rootfs.ext4}
 make boot-ram ──► fastboot boot (whole OS in RAM) ──► make install-b (system_b over SSH)
 make flash-b  ──► fastboot flash boot_b, set_active b

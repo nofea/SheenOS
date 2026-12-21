@@ -2,9 +2,10 @@
 # The Yocto image build is too large for hosted runners; it runs locally with `make build`.
 name: ci
 
+# Push only: a pull request shows the checks of its head commit, so a
+# pull_request trigger would run the same checks a second time (NFR-06).
 on:
   push:
-  pull_request:
 
 permissions:
   contents: read
