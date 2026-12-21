@@ -23,7 +23,7 @@ can't learn quickly from the code.
 ## Status
 
 M1 (boot to own init + USB SSH): first boot on the phone 2026-12-21, from RAM and from `boot_b` +
-`system_b`. testing.md M1 checks 2–13 pass. Install flow: `make boot-ram`, `make install-b`, then
+`system_b`. testing.md M1 checks 1–13 pass. Install flow: `make boot-ram`, `make install-b`, then
 `make flash-b` (decision 23).
 
 ## Phone safety (hard rules)
