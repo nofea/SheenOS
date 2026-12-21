@@ -6,7 +6,7 @@ the one before it to boot.
 
 | Milestone | Status |
 |-----------|--------|
-| M1 Boot to own init + USB SSH | **In progress.** Image builds (2026-12-07); first boot on the phone pending |
+| M1 Boot to own init + USB SSH | **In progress.** First boot on the phone 2026-12-21, from RAM and from slot B; checks 1–12 pass; check 13 (reworded for FR-08's no-journal-recovery), check 15 (FR-02, no zombies) and check 14 (slot A fallback, run last) still to run |
 | M2 Display, compositor, touch | Not started |
 | M3 D-Bus, modem: SMS and data, Wi-Fi | Not started |
 | M4 Audio and voice calls | Not started |
@@ -20,9 +20,13 @@ the one before it to boot.
 
 **Scope:** `sheen-init`, `sheen-service-spec`, `sheen-supervisor`; kernel + boot image for sargo;
 `sheenos-image-dev` with USB NCM, udhcpd and key-only dropbear; devenv, podman CI, specs.
-**Requirements:** FR-01…FR-08, FR-10, FR-11, NFR-01, NFR-04…NFR-06.
+**Requirements:** FR-01…FR-08, FR-10, FR-11, NFR-01, NFR-04…NFR-07.
 **Exit criteria:** `make check` and `make ci` pass; `make build` produces `boot.img` and `rootfs.ext4`;
 the M1 on-device checklist passes.
+**Open (2026-12-21):** how to verify NFR-05 is undecided. Proposed: a second `make build` with a manifest
+diff against the 2026-12-21 image, plus a pin check in `make check` (every kas repo has a `commit:`, no
+`AUTOREV`). The 2026-12-21 image predates this run's Rust changes, so decide whether checks 1–15 rerun on a
+rebuilt image. Then run checks 13, 15 and 14 (14 last) on the phone.
 **Follow-ups right after exit:** move the kernel to sdm670-mainline 7.x (security.md), pin a fresh
 kernel config; add a `ramoops` DT node if boot debugging needs it.
 

@@ -23,7 +23,7 @@ can't learn quickly from the code.
 ## Status
 
 M1 (boot to own init + USB SSH): first boot on the phone 2026-12-21, from RAM and from `boot_b` +
-`system_b`. testing.md M1 checks 1–13 pass. Install flow: `make boot-ram`, `make install-b`, then
+`system_b`. testing.md M1 checks 1–12 pass; 13, 15 and 14 are still to run. Install flow: `make boot-ram`, `make install-b`, then
 `make flash-b` (decision 23).
 
 ## Phone safety (hard rules)
@@ -88,7 +88,7 @@ The build log is in `build/build.log` when the build runs in the background. Ima
 - **The bootloader can't flash `system_a`/`system_b`** (retrofit dynamic partitions). Write them raw with
   `make install-b` from a RAM-booted phone, never through fastbootd.
 - **Kernel:** sdm670-mainline tag `sdm670-v6.11.3` plus the pmaports config (`files/defconfig`). It is
-  out of support; moving to 7.x is the first follow-up after M1 boots.
+  out of support; moving to 7.x is the first follow-up after M1 exits.
 
 ## Code rules
 

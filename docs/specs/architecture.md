@@ -1,6 +1,6 @@
 # SheenOS architecture
 
-Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07).
+Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07, 23 on 2026-12-21).
 Related: [requirements.md](requirements.md) · [security.md](security.md) · [roadmap.md](roadmap.md) · [testing.md](testing.md)
 
 ## Overview
@@ -35,7 +35,7 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 15 | Repo | Monorepo: `meta-sheenos/` Yocto layer + `rust/` workspace + `services/` + `docs/specs/` | One commit describes one OS state |
 | 16 | Host toolchain | devenv (Nix), pinned by `devenv.lock` and `rust-toolchain.toml`; Yocto runs inside `kas-container` with podman | One tool list for every machine; Yocto's host dependencies stay off the host |
 | 17 | CI | GitHub Actions runs `make check` in a podman image built from the same devenv files (`ci/Containerfile`). The full image build stays local | CI and local checks can't drift. A Yocto build (≈100 GB, hours) doesn't fit hosted runners |
-| 18 | Kernel source | sdm670-mainline tag `sdm670-v6.11.3` with pmaports' config, pinned to the tag commit (shallow git fetch) | The exact kernel and config pmOS boots on sargo. Upgrade to the 7.x tags once M1 boots (see Open items) |
+| 18 | Kernel source | sdm670-mainline tag `sdm670-v6.11.3` with pmaports' config, pinned to the tag commit (shallow git fetch) | The exact kernel and config pmOS boots on sargo. Upgrade to the 7.x tags right after M1 exits (see Open items; trigger wording settled by the owner 2026-12-21) |
 | 19 | Kernel command line | Forced in the kernel config (`CONFIG_CMDLINE_FORCE`); the boot image carries none | The Pixel bootloader appends Android's `root=`/`skip_initramfs`, and the kernel would act on the last `root=`. Delegated decision |
 | 20 | Service cgroups | Each service joins `/sys/fs/cgroup/<name>` between fork and exec, through a `cgroup.procs` fd the supervisor opened | Nothing a service forks can escape its cgroup. Simpler than `clone3`, which std doesn't expose. Delegated decision |
 | 21 | Distro features | `INIT_MANAGER = "sheen"` (own include in `meta-sheenos`) and `DISTRO_FEATURES_DEFAULTS = ""`; `DISTRO_FEATURES` lists every feature explicitly | oe-core wrynose defaults to systemd + usrmerge plus x11, bluetooth, ptest and more, which pulled systemd into a system that doesn't use it. Delegated decision |
@@ -158,7 +158,7 @@ make flash-b  ──► fastboot flash boot_b, set_active b
 ## Open items and risks
 
 - **Old kernel.** 6.11.3 matches the pmaports config but is past upstream support. sdm670-mainline has
-  7.3.x tags. Move to them (with a refreshed config) right after M1 boots.
+  7.3.x tags. Move to them (with a refreshed config) right after M1 exits.
 - **No pstore.** The sargo device tree reserves the debug region but has no `ramoops` node, so failed
   boots leave no log. If M1 fails silently, add a `ramoops` node to the DT.
 - **cmdline force.** It also drops `androidboot.*` arguments, which nothing uses yet. Revisit if a
