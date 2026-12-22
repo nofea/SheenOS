@@ -1,6 +1,6 @@
 # SheenOS architecture
 
-Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07, 23 on 2026-12-21, 24 on 2026-12-22).
+Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07, 23 on 2026-12-21, 24–29 on 2026-12-22).
 Related: [requirements.md](requirements.md) · [security.md](security.md) · [roadmap.md](roadmap.md) · [testing.md](testing.md)
 
 ## Overview
@@ -35,13 +35,18 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 15 | Repo | Monorepo: `meta-sheenos/` Yocto layer + `rust/` workspace + `services/` + `docs/specs/` | One commit describes one OS state |
 | 16 | Host toolchain | devenv (Nix), pinned by `devenv.lock` and `rust-toolchain.toml`; Yocto runs inside `kas-container` with podman | One tool list for every machine; Yocto's host dependencies stay off the host |
 | 17 | CI | GitHub Actions runs `make check` in a podman image built from the same devenv files (`ci/Containerfile`). The full image build stays local | CI and local checks can't drift. A Yocto build (≈100 GB, hours) doesn't fit hosted runners |
-| 18 | Kernel source | sdm670-mainline tag `sdm670-v6.11.3` with pmaports' config, pinned to the tag commit (shallow git fetch) | The exact kernel and config pmOS boots on sargo. Upgrade to the 7.x tags right after M1 exits (see Open items; trigger wording settled by the owner 2026-12-21) |
+| 18 | Kernel source | *Superseded by #28.* sdm670-mainline tag `sdm670-v6.11.3` with pmaports' config, pinned to the tag commit (shallow git fetch) | The exact kernel and config pmOS boots on sargo. Upgrade to the 7.x tags right after M1 exits (see Open items; trigger wording settled by the owner 2026-12-21) |
 | 19 | Kernel command line | Forced in the kernel config (`CONFIG_CMDLINE_FORCE`); the boot image carries none | The Pixel bootloader appends Android's `root=`/`skip_initramfs`, and the kernel would act on the last `root=`. Delegated decision |
 | 20 | Service cgroups | Each service joins `/sys/fs/cgroup/<name>` between fork and exec, through a `cgroup.procs` fd the supervisor opened | Nothing a service forks can escape its cgroup. Simpler than `clone3`, which std doesn't expose. Delegated decision |
 | 21 | Distro features | `INIT_MANAGER = "sheen"` (own include in `meta-sheenos`) and `DISTRO_FEATURES_DEFAULTS = ""`; `DISTRO_FEATURES` lists every feature explicitly | oe-core wrynose defaults to systemd + usrmerge plus x11, bluetooth, ptest and more, which pulled systemd into a system that doesn't use it. Delegated decision |
 | 22 | Dev rootfs mount | Read-write until M6; `sheen-init` remounts `/` read-only at shutdown. Decision 9's read-only rootfs arrives with dm-verity at M6 | dropbear must generate and keep its host key on the phone. A build-time key would put a private key in every artifact, and a per-boot key on tmpfs teaches ignoring host-key warnings. Chosen by the owner |
 | 23 | Installing the rootfs | The build also makes a RAM-boot image (`-ramboot.img`: same kernel, the whole rootfs as a cpio.gz ramdisk). `fastboot boot` runs it without writing anything, and `scripts/install-system-b.sh` writes the ext4 image raw to `system_b` over SSH and reads it back to verify. The bootloader flashes only `boot_b` | The bootloader refuses to flash `system_b` ("Partition should be flashed in fastbootd", 2026-12-21), and fastbootd would write it as a logical partition, not the raw ext4 that `root=PARTLABEL=system_b` mounts. The RAM boot also tests the whole OS without flashing. Its dropbear host key changes every boot, so the installer alone skips host-key checking (link is a direct USB cable). Chosen by the owner |
 | 24 | Recovery | Recovery is fastboot: RAM-boot a known-good image, then reinstall slot B from it. It doesn't depend on slot A, and postmarketOS is no longer the fallback. A tested set of images is kept outside the build output, in `~/.local/share/sheenos/known-good/<rootfs timestamp>` (steps in [testing.md](testing.md#recovery)) | Slot A turned out to hold stock Android that doesn't boot, not postmarketOS (2026-12-22), and the owner doesn't need postmarketOS. The RAM boot and reinstall were proven the same day. Trade-off accepted by the owner: no second system boots by itself, so recovery needs the PC and a cable. Automatic fallback arrives with M9 (FR-71) |
+| 25 | Shell process | The mobile shell (home screen, launcher, status bar) is a module inside the `sheen-compositor` process, drawn by the compositor itself; it is not a Wayland client | One service, the least latency for NFR-08, no privileged shell protocol to restrict, and the M6 lock screen can't be bypassed by crashing a client. Trade-off accepted by the owner: a shell bug takes down the compositor and the open apps, and the shell doesn't use GTK. Chosen by the owner 2026-12-22 |
+| 26 | GPU firmware | Packaged in M2, GPU files only: the signed `a615_zap` blob from `TheMuppets/proprietary_vendor_google_sargo` at the commit pmaports pins, plus the Adreno files oe-core's `linux-firmware` packages. All other firmware stays in M3 | The Adreno 615 can't start without the signed zap shader, so FR-20 depends on it. The blob is proprietary: fetched at build time with a checksum, never committed. Sharing built images publicly needs a licensing check first. Chosen by the owner 2026-12-22 |
+| 27 | Device manager | eudev (oe-core recipe) as a supervised root service: loads kernel modules, sets device permissions and feeds libinput. The display, GPU and touch drivers stay modules. `sheen-compositor` runs as its own non-root user with access only to the display and input devices | libinput needs udev, and M3 and M4 have devices to manage too. Drivers built into the kernel would ask for GPU firmware before the rootfs is mounted. Trade-off accepted by the owner: one more root daemon written in C, and some boot time. Chosen by the owner 2026-12-22 |
+| 28 | Kernel source (7.x) | sdm670-mainline tag `sdm670-v7.3.7`, pinned to its commit, with the config pmaports ships for that version plus `sheen.cfg` | Same approach as decision 18, on a newer kernel: pmaports packages 7.3.7 for sargo (checked 2026-12-22). The 6.11.3 known-good images stay the recovery set until 7.x passes the M1 checklist. The owner chose the move and the tag on 2026-12-22; the config source follows decision 18 |
+| 29 | App user and launching | Apps run as their own non-root user, separate from the compositor's. A small root service, the app launcher, does only this: the compositor asks it over a local socket to start an installed app by its ID, and it starts that app as the app user | A non-root compositor can't switch users, and apps sharing its user could read touch input and the screen. The supervisor stays unchanged in its role. The launcher accepts only IDs from the root-owned app list, never a command line, and only the compositor's user can reach its socket. Trade-off accepted by the owner: one more root process to maintain. Chosen by the owner 2026-12-22 |
 
 ## Components
 
@@ -54,6 +59,8 @@ flowchart TB
       INIT["sheen-init (PID 1)"]
       SUP["sheen-supervisor"]
       subgraph Services["Supervised services (one cgroup each)"]
+        UDEV["eudev (M2)"]
+        LAUNCH["app launcher (M2)"]
         GAD["usb-gadget (dev)"]
         DHCP["udhcpd (dev)"]
         SSH["dropbear (dev)"]
@@ -70,7 +77,8 @@ flowchart TB
   NET(["Cellular / Wi-Fi networks (untrusted)"])
 
   BL --> K --> INIT --> SUP --> Services
-  COMP --> APPS
+  COMP -- "app ID, local socket" --> LAUNCH --> APPS
+  APPS -- Wayland --> COMP
   APPS -- D-Bus --> MM
   MM -- QRTR/QMI --> NET
   PC -- "USB NCM 172.16.42.0/24, SSH key only" --> SSH
@@ -168,7 +176,7 @@ make flash-b  ──► fastboot flash boot_b, set_active b
 - **cmdline force.** It also drops `androidboot.*` arguments, which nothing uses yet. Revisit if a
   driver needs a bootloader-provided argument (for example a panel or serial number).
 - **Kernel modules.** `DRM_MSM` and some other drivers are modules (`=m`). M1 doesn't need them. M2 adds
-  module loading (`kernel-modules` + a `modprobe` service, or build them in).
+  module loading through eudev (decision 27).
 - **`poweroff` on USB power.** With the cable plugged in, the phone shuts down cleanly but is running SheenOS
   again about 15 s later. Probable cause, not proven: USB power wakes it. `androidboot.bootreason` is `reboot`
   either way, so it can't tell the cases apart. Accepted for M1 by the owner (2026-12-22); M7 fixes it.
@@ -177,4 +185,4 @@ make flash-b  ──► fastboot flash boot_b, set_active b
   Not confirmed as a problem. If slot B ever stops being chosen, try `fastboot set_active b`. M9 (FR-71)
   investigates.
 - **License** not chosen yet. Recipes say `CLOSED` and crates are `publish = false` (NFR-09).
-- **Firmware** (`firmware-google-sargo`, sources pinned in pmaports) is packaged at M3.
+- **Firmware** (`firmware-google-sargo`, sources pinned in pmaports) is packaged at M3, except the GPU files (M2, decision 26).

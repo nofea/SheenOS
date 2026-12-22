@@ -40,31 +40,81 @@ the one before it to boot.
   `poweroff` is accepted for M1 with the cable unplugged only (M7), and check 14 now tests recovery from
   fastboot instead of postmarketOS on slot A (testing.md).
 
-**Follow-ups right after exit:**
-- [ ] Move the kernel to sdm670-mainline 7.x (security.md) and pin a fresh kernel config. In the same change,
+**Follow-ups right after exit** (owner, 2026-12-22: done first, as the opening step of the M2 run, with the M1 checklist
+re-run on the phone before any display work):
+- [ ] Move the kernel to sdm670-mainline 7.x (security.md; tag `sdm670-v7.3.7`, the newest non-beta tag on
+  2026-12-22) and pin the pmaports config for that version (decision 28). Check that the `sheen.cfg` options and the
+  display, touch, battery, charger and RTC drivers survive. Update the "Linux 6.11" diagram label, the open item in
+  architecture.md and the accepted risk in security.md. In the same change,
   correct the comment in `sheen.cfg` that says slot A keeps postmarketOS; editing it alone would only force a
   kernel rebuild.
 - [ ] In the same image, close the gap in the supervisor's start guard (FR-02, accepted risk in security.md).
   The guard only checks that the parent is PID 1, which is also true for an orphan: a supervisor that root starts
   in the background, and whose shell has exited, passes it, kills the running services and competes with the
-  real one. Proposed: a single-instance lock, an exclusive `flock` on a file under `/run/sheen`, taken before
-  leftovers are killed. The kernel releases it when a supervisor dies, so crash recovery still works. Services
+  real one. Fix: a single-instance lock, an exclusive `flock` on a file under `/run/sheen`, taken before the
+  logbook starts and before leftovers are killed, so a second supervisor never touches the live log or services.
+  If the lock is held, the second supervisor prints why and exits with failure. Verified by a host test for a held
+  lock and M1 check 16. The kernel releases it when a supervisor dies, so crash recovery still works. Services
   must not inherit the lock's file descriptor.
-- [ ] Add a `ramoops` DT node if boot debugging needs it.
+- [ ] Add a `ramoops` DT node if boot debugging needs it (optional; doesn't block M2).
 
 ## M2: Display, compositor, touch
 
-**Scope:** load kernel modules (`DRM_MSM` is `=m`); Mesa freedreno; `sheen-compositor` on smithay
-(DRM/KMS, libinput); minimal shell (home screen, launcher, status bar).
+**Scope** (owner, 2026-12-22): eudev for modules and device permissions (decision 27); GPU firmware (decision 26);
+Mesa freedreno; `sheen-compositor` on smithay (DRM/KMS, libinput) with the shell inside it (decision 25): home screen
+with an app grid, status bar with time and battery, swipe up to go home, screen off and on with the power key,
+on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in dev images only, proves launching.
+**Not in M2:** signal indicator (M3), notifications (M5), on-screen keyboard (no requirement yet, see M5).
 **Requirements:** FR-20, FR-21, FR-22 (part), NFR-02, NFR-08.
-**Exit:** a Wayland client renders GPU-accelerated; touch and the buttons work; boot to home ≤ 30 s.
+**Tasks** (start after the M1 follow-ups above pass on the phone):
+- [ ] A directory and package for services that every image ships (eudev, compositor), separate from `services/dev`,
+  with `make services-check` validating both directories as one set, so an `after` can cross them (FR-07, FR-12).
+- [ ] eudev as a supervised service, plus a run-once service that runs `udevadm trigger` and `udevadm settle`; the
+  compositor starts after that one, because a running eudev doesn't mean the devices are ready. Add the needed
+  kernel module packages to the image: display, GPU, touch, battery, charger and RTC. The supervisor gives a service
+  only its primary group, so the udev rules must fit that (FR-20, FR-21, decision 27). Update the "no udev" comments
+  in `init-manager-sheen.inc` and `install-system-b.sh`. Verified by `make services-check` and M2 checks 1–2.
+- [ ] GPU firmware recipe, pinned by commit and checksum (FR-20, NFR-05, decision 26). The device tree loads
+  `qcom/sdm670/sargo/a615_zap.mbn`; the driver also loads `a630_sqe.fw` and `a630_gmu.bin`, from oe-core's
+  `linux-firmware-qcom-adreno-a630` (seen in 6.11.3, recheck on 7.x). Verified by bitbake's checksum check in
+  `make build` and M2 check 3.
+- [ ] Mesa with freedreno, EGL, GLES and GBM, and only the distro features they need (FR-20, decision 21). oe-core's
+  Mesa leaves freedreno off by default. M2 check 3.
+- [ ] RAM-boot image size: installing and recovery both depend on it (decisions 23, 24), and modules, Mesa and firmware
+  make it bigger. As soon as Mesa is in the image, check `fastboot getvar max-download-size` and a real RAM boot,
+  then add a build-time size limit (NFR-01).
+- [ ] Build setup for the compositor: host libraries in `devenv.nix`, and packaging that doesn't break
+  `sheen-core.bb`, whose `rmdir ${bindir}` fails on a third binary (NFR-05).
+- [ ] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user
+  (FR-20, T9, T11). Host tests for logic, M2 checks 3–5.
+- [ ] Input: touch, gestures, power and volume keys (FR-21). Host tests for gesture and key logic, M2 checks 6–8.
+- [ ] Shell: app grid and launcher, status bar, volume level (FR-22, M2 part). Host tests for layout, app list and
+  battery parsing, M2 checks 9–11.
+- [ ] App launcher service: starts an app from the root-owned app list as the app user, on request from the compositor
+  only (FR-22, T11, T13, decision 29). Settle in its design: the app list's format and limits, the environment apps get,
+  who creates the Wayland socket's directory (`/run` is root-only and services get only `PATH`, FR-05), and how open
+  apps end when the compositor or launcher dies. Host tests for request and list parsing, M2 checks 9, 14 and 16.
+- [ ] Clock (owner, 2026-12-22): a make command sets the phone's time from the PC over SSH; the time zone is a build
+  setting. Use the phone's RTC to keep the time across reboots if it can (check on the phone; its driver is a module,
+  so the kernel may not load the time by itself). Network time follows in M3, a time zone setting in M5 (FR-22).
+  M2 check 10.
+- [ ] Failure behaviour of the display stack (GPU firmware, panel or touch missing; compositor crash loop): SSH stays up
+  and the log names the cause (NFR-07). M2 check 17.
+- [ ] Wayland test app, dev images only (FR-20, FR-22). M2 checks 4 and 9.
+- [ ] Measure boot-to-home time and touch latency, and have the owner confirm or change both targets
+  (NFR-02, NFR-08). M2 checks 12–13.
+- [ ] Touch controller recovery, only if it's needed: postmarketOS reloads the `rmi_i2c` driver after I2C errors on
+  sargo (`reload-rmi-touch` in pmaports). Check whether kernel 7.x still shows those errors first (FR-21).
+
+**Exit:** a Wayland client renders GPU-accelerated; touch and the buttons work; boot time and touch latency are measured
+and meet the targets the owner confirmed; the M2 on-device checklist passes.
 
 ## M3: D-Bus, modem, Wi-Fi
 
 **Scope:** dbus-broker as a supervised service; firmware package (`firmware-google-sargo` sources as
 pmaports pins them); qrtr, rmtfs, tqftpserv, pd-mapper; ModemManager; a `sheen-telephony` D-Bus client
 library on zbus; Wi-Fi (ath10k firmware, iwd or wpa_supplicant: decision card at M3 start).
-**Requirements:** FR-30, FR-31, FR-35.
+**Requirements:** FR-22 (signal indicator), FR-30, FR-31, FR-35.
 **Exit:** SMS round-trip; cellular data with Wi-Fi off; Wi-Fi joins WPA2.
 
 ## M4: Audio and voice calls
@@ -78,6 +128,7 @@ routing (open upstream problem, pmaports #3044).
 
 **Scope:** GTK4 + libadwaita (gtk-rs) dialer, messages, contacts, settings; shell notifications.
 **Requirements:** FR-22, FR-40.
+**Open at M5 start:** no requirement covers an on-screen keyboard, which messages and contacts need.
 **Exit:** all four apps work without any Flatpak installed.
 
 ## M6: Data protection

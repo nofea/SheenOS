@@ -91,6 +91,7 @@ The pin check (layer 4b) is the lasting guard.
 | 13 | `reboot`, reconnect, then `dmesg \| grep -iE 'EXT4-fs.*(recover\|error)'`. Then `poweroff` with the cable unplugged (send it over SSH and unplug right away), power on, and the same `dmesg` check | Reboots, then powers off; each time it comes back with SSH and the grep prints nothing (no journal recovery, no ext4 errors) | FR-08 | Pass 2026-12-22 (same host key after the reboot). Known limitation: with the cable plugged in it shuts down cleanly but starts again about 15 s later (M7) |
 | 14 | From fastboot: `make boot-ram`, SSH in, `make install-b`, then `make flash-b` from fastboot | The RAM boot gives SSH, `system_b` verifies, and slot B boots | NFR-01 | Pass 2026-12-22 (check changed, see below) |
 | 15 | After check 10: `grep -l '^State:.*Z' /proc/[0-9]*/status` | Prints nothing: no zombie processes (works with BusyBox, whose `ps -o` support depends on its build options) | FR-02 | Pass 2026-12-22 |
+| 16 | From an SSH shell: `(sheen-supervisor &) ; sleep 3`, then `ps` and `tail /run/sheen/log` | The second supervisor says another one is running and exits; SSH stays up, the service PIDs don't change, and nothing is added to the log by it | FR-02 | Added 2026-12-22 for the supervisor lock; not run yet |
 
 **Why check 14 changed:** it used to be `fastboot set_active a && fastboot reboot`, expecting postmarketOS.
 That **failed** on 2026-12-22: slot A showed Android recovery ("No command"), because it holds stock Android,
@@ -101,7 +102,32 @@ requirement (decision 24). The same day's run had already done exactly that, so 
 to inspect `system_b`. Also check the risks in architecture.md (bootloader and AVB, cmdline, no pstore).
 Only `boot_b` and `system_b` are ever written, so [Recovery](#recovery) can put back a working build.
 
-### M2–M9
+### M2
+
+Preparation: the M1 follow-ups (kernel 7.x, supervisor lock) have passed M1 checks 1–16 first. Install as in M1.
+`boot_b` and `system_b` must come from the same build, or the kernel modules won't load and the screen stays off.
+
+| # | Check | Expected | Req | Result |
+|---|-------|----------|-----|--------|
+| 1 | After boot: `lsmod` | The display and GPU (`msm`), S6E3FA7 panel, touch (`rmi_i2c`), battery, charger and RTC drivers are loaded | FR-20, FR-21 | |
+| 2 | `ps`, and `ls -l /dev/dri /dev/input` | eudev runs under the supervisor; `sheen-compositor` runs as its own non-root user; the display and input nodes belong to its group and aren't world-writable | FR-20, T9 | |
+| 3 | `dmesg \| grep -iE 'adreno\|a6xx\|zap'` and the compositor's log | No firmware load error; the log names freedreno's Adreno 615 as the GL renderer, not llvmpipe or softpipe | FR-20 | |
+| 4 | Open the test app | Its log names the same hardware renderer, and it animates smoothly | FR-20 | |
+| 5 | The display mode in the compositor's log | 1080 × 2220, the panel's native mode | FR-20 | |
+| 6 | Tap targets in all four corners and swipe across the screen | Each touch acts where the finger is | FR-21 | |
+| 7 | Press the power key twice | The screen turns off, then on again with the same content | FR-21 | |
+| 8 | Press volume up, then volume down | An on-screen level appears and moves each way | FR-21 | |
+| 9 | Tap the test app in the grid, then swipe up from the bottom edge | The app opens, then the home screen returns | FR-22 | |
+| 10 | Look at the bar before the clock is set, set it from the PC, then watch for two minutes | First `--:--`, then the PC's time in the built-in time zone, advancing by itself | FR-22 | |
+| 11 | Plugged in, compare the bar with the battery's `capacity` in `/sys/class/power_supply`; compare again after it has changed by at least 1% | The level matches both times, without a restart | FR-22 | |
+| 12 | Time a boot from the power key to the home screen, three times | Every run on the installed slot B meets the confirmed target (now ≤ 30 s) | NFR-02 | |
+| 13 | Film a tap in slow motion (240 fps), ten times | Median meets the confirmed target (now ≤ 50 ms) from contact to visible response | NFR-08 | |
+| 14 | `kill -9` the compositor | The home screen is back within 10 s, and `ps` shows no app left over from before | FR-02, FR-04 | |
+| 15 | M1 checks 4, 7 and 13 | Still pass | FR-08, FR-11 | |
+| 16 | With the test app open: its user in `ps`, then as that user try to read `/dev/input/event*` and `/dev/dri/card*`, and to connect to the launcher's socket | The app has its own user, different from the compositor's; every attempt is refused | T11, T13 |  |
+| 17 | In a RAM boot, rename the GPU firmware file and restart the display services | SSH stays up, and the log names the missing firmware | NFR-07 |  |
+
+### M3–M9
 
 Each milestone adds its checklist here before it starts, built from the acceptance criteria in
 requirements.md.

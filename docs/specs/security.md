@@ -33,7 +33,7 @@ so treat them as unverified until someone checks them.
 2. **USB.** Dev images expose a network and SSH on USB. Release images expose nothing (FR-12).
 3. **Radio networks.** Cellular (SMS, data) and Wi-Fi input is untrusted: ModemManager and the core apps parse it.
 4. **Apps.** Flatpaks are untrusted and reach the system only through portals and D-Bus policy.
-5. **Supply chain.** Upstream sources: Yocto layers, the kernel tarball, crates, firmware blobs.
+5. **Supply chain.** Upstream sources: Yocto layers, the kernel source, crates, firmware blobs.
 
 ## Threat model
 
@@ -49,6 +49,9 @@ so treat them as unverified until someone checks them.
 | T8 | Secret committed to the repo | 5 | `gitleaks` in CI; `.gitignore` excludes `*.key`, `*.pem`, `*.pub`; the dev key is copied into `build/` at build time | M1 |
 | T9 | A buggy service takes down the system | — | PID 1 is tiny and restarts the supervisor; services are in cgroups, run as their configured user, with an empty environment. Residual (owner, 2026-12-21): the three M1 dev services (usb-gadget, udhcpd, dropbear) run as root because they must (configfs writes; port 67 and a raw socket; switching to the logged-in user per SSH session), and they are dev-image only (FR-12). Every service from M2 on gets its own user unless its file states why it needs root | M1 |
 | T10 | Supervisor or init privilege mistakes | — | `setgroups(0)` before `setuid`, process group per service, no `unsafe` without a SAFETY comment, `panic = "abort"` in release | M1 |
+| T11 | A malicious or broken Wayland client crashes the compositor, reads another client's content or grabs input | 4 | Client requests are untrusted input, validated by smithay and by our own handlers; no screen-capture or input-injection protocol is offered; apps run as a separate user that can reach the Wayland socket and the GPU render node, but not the input or display nodes (decision 29); the compositor runs as its own non-root user (decision 27). Residual: the shell shares the process, so a crash also takes down open apps (decision 25) | M2 |
+| T12 | A compromised device manager or GPU blob | 5 | eudev runs as root because it loads modules and sets device permissions; it comes from oe-core and gets its security updates there. The GPU firmware is pinned by commit and checksum (decision 26) | M2 |
+| T13 | The app launcher, which runs as root, is tricked into running something else or as the wrong user | 4 | Its socket accepts only the compositor's user, checked by peer credentials; requests are size-limited app IDs looked up in a root-owned list, never commands; it drops to the app user, clears groups and environment before exec (decision 29) | M2 |
 
 ## Secure-coding baseline
 

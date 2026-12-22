@@ -36,8 +36,8 @@ IDs are stable. Never renumber them. Mark a dropped requirement *Withdrawn* inst
 | ID | Requirement | Acceptance criterion | Milestone |
 |----|-------------|----------------------|-----------|
 | FR-20 | Own Wayland compositor (smithay) on DRM/KMS with GPU acceleration (freedreno). | A Wayland client renders with GPU acceleration at the panel's native resolution. | M2 |
-| FR-21 | Touch input and the hardware buttons (power, volume) work in the compositor. | Tapping, swiping and the volume and power keys reach the shell. | M2 |
-| FR-22 | A mobile shell: home screen and app launcher, status bar (time, battery, signal), notifications. | Apps can be launched from the home screen, and the status bar updates live. | M2, M5 |
+| FR-21 | Touch input and the hardware buttons (power, volume) work in the compositor. | Tapping and swiping act on the shell; the power key turns the screen off and on again; each volume key shows an on-screen level that changes (display only until M4 adds sound). | M2 |
+| FR-22 | A mobile shell: home screen and app launcher, status bar (time, battery, signal), notifications. | **M2:** tapping an app in the home screen's grid launches it; swiping up from the bottom edge returns home; the status bar's time and battery level update without a restart; until the clock has been set, the bar shows `--:--`, never a wrong time. **M3:** the status bar shows the cellular signal. **M5:** a notification appears in the shell. | M2, M3, M5 |
 
 ### Telephony and audio
 
@@ -86,11 +86,11 @@ IDs are stable. Never renumber them. Mark a dropped requirement *Withdrawn* inst
 | ID | Requirement | Target | Milestone |
 |----|-------------|--------|-----------|
 | NFR-01 | Recovery: every build can be undone from the bootloader. | From fastboot, a known-good image boots from RAM with SSH, and can be reinstalled to slot B and boots (decision 24). Recovery doesn't depend on slot A. Nothing ever overwrites the bootloader, `persist`, `modem` or the EFS partitions. | All |
-| NFR-02 | Boot time from power key to home screen. | ≤ 30 s (assumption, revisit at M2). | M2 |
+| NFR-02 | Boot time from power key to home screen. | ≤ 30 s (assumption; measured on the phone in M2, and the owner confirms or changes it then). | M2 |
 | NFR-03 | Battery life in light daily use. | ≥ 1 day; ≤ 3 %/h with the screen off and suspended (assumption, revisit at M7). | M7 |
 | NFR-04 | Memory safety: all own code is Rust; `unsafe` only with a `// SAFETY:` comment. | `make check` passes; every `unsafe` block has a SAFETY comment. | All |
-| NFR-05 | Reproducible builds: every upstream source is pinned (layer commits, kernel tarball hash, `Cargo.lock`, `devenv.lock`). | Two builds from the same commit give the same package versions. | All |
+| NFR-05 | Reproducible builds: every upstream source is pinned (layer commits, kernel commit, `Cargo.lock`, `devenv.lock`). | Two builds from the same commit give the same package versions. | All |
 | NFR-06 | Supply chain: dependency advisories, licenses and secrets are checked on every push. | CI runs `cargo deny` and `gitleaks`, and a finding fails the build. | All |
 | NFR-07 | Diagnosability without a shell: the logs explain failures on release images. | `/run/sheen/log`, plus pstore once the device tree supports it, is exportable from settings (M9). | M1, M9 |
-| NFR-08 | Responsiveness: touch to visible response. | ≤ 50 ms at 60 Hz (assumption, revisit at M2). | M2 |
+| NFR-08 | Responsiveness: touch to visible response. | ≤ 50 ms at 60 Hz (assumption; measured on the phone in M2, and the owner confirms or changes it then). | M2 |
 | NFR-09 | Licensing: own code gets a license before any public release; dependencies must be permissive or LGPL/GPL compatible with it. | `cargo deny check licenses` passes. | Before first release |
