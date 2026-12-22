@@ -10,7 +10,7 @@ ROOTFS_IMG  := $(DEPLOY)/sheenos-image-dev-sargo.rootfs.ext4
 CI_IMAGE    := localhost/sheenos-ci:latest
 KAS_RUN     := KAS_CONTAINER_ENGINE=podman kas-container
 
-.PHONY: help test lint fmt fmt-check services-check script-check security check ci dev-key parse crates build boot-ram install-b flash-b
+.PHONY: help test lint fmt fmt-check services-check script-check pins-check security check ci dev-key parse crates build boot-ram install-b flash-b
 
 help:
 	@echo "test            run Rust unit tests"
@@ -19,6 +19,7 @@ help:
 	@echo "fmt-check       fail if anything is not formatted"
 	@echo "services-check  validate the service files shipped in images"
 	@echo "script-check    lint shell scripts and the CI workflow"
+	@echo "pins-check      fail if an upstream source is not pinned to a commit"
 	@echo "security        dependency advisories, licenses and secret scan"
 	@echo "check           everything above; what CI runs"
 	@echo "ci              run 'make check' inside the podman CI image"
@@ -50,11 +51,15 @@ script-check:
 	shellcheck meta-sheenos/recipes-sheenos/*/files/*.sh ci/*.sh scripts/*.sh
 	actionlint
 
+pins-check:
+	scripts/check-pins-test.sh
+	scripts/check-pins.sh
+
 security:
 	cd $(RUST_DIR) && cargo deny --locked check
 	gitleaks git --no-banner --redact .
 
-check: fmt-check lint test services-check script-check security
+check: fmt-check lint test services-check script-check pins-check security
 
 ci:
 	podman build --tag $(CI_IMAGE) --file ci/Containerfile .
