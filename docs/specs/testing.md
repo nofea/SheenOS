@@ -153,9 +153,19 @@ Only `boot_b` and `system_b` are ever written, so [Recovery](#recovery) can put 
 Preparation: the M1 follow-ups (kernel 7.x, supervisor lock, marking the slot good) have passed M1 checks 1–19 first. Install as in M1.
 `boot_b` and `system_b` must come from the same build, or the kernel modules won't load and the screen stays off.
 
+**Driver run before the compositor (2026-12-22):** a RAM boot of rootfs `20261222170410` (commit `9a5069b`), with slot B
+unchanged. It doesn't replace the checks below, which need the installed image and, from check 2 on, the compositor.
+- **Display and GPU:** boot text stayed on the screen, `kmscube` ran at a steady 59.9 fps at 1080 × 2220 on
+  freedreno's `FD615`, and the text console came back after it. No GPU fault or firmware error.
+- **Touch and keys:** raw events only. Taps in the four corners and a swipe match the panel's axes, without rotation or
+  scaling. The power and volume keys each give a press and a release. No I2C errors in about 150 s, which is too
+  short to rule them out.
+- **Services and power:** `devices` finished about 0.9 s after it started, SSH stayed up, and the battery (59%, charging)
+  and charger report. The kernel console setting for the VM left the phone's console as it was (M1 check 1).
+
 | # | Check | Expected | Req | Result |
 |---|-------|----------|-----|--------|
-| 1 | After boot: `lsmod` | The display and GPU (`msm`), S6E3FA7 panel, touch (`rmi_i2c`), battery, charger and RTC drivers are loaded | FR-20, FR-21 | |
+| 1 | After boot: `lsmod` | The display and GPU (`msm`), S6E3FA7 panel, touch (`rmi_i2c`), battery, charger and RTC drivers are loaded | FR-20, FR-21 | Seen in the RAM boot 2026-12-22; installed image still to do |
 | 2 | `ps`, and `ls -l /dev/dri /dev/input` | eudev runs under the supervisor; `sheen-compositor` runs as its own non-root user; the display and input nodes belong to its group and aren't world-writable | FR-20, T9 | |
 | 3 | `dmesg \| grep -iE 'adreno\|a6xx\|zap'` and the compositor's log | No firmware load error; the log names freedreno's Adreno 615 as the GL renderer, not llvmpipe or softpipe | FR-20 | |
 | 4 | Open the test app | Its log names the same hardware renderer, and it animates smoothly | FR-20 | |

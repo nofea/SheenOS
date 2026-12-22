@@ -74,14 +74,14 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 - [x] VM test, first task (owner, 2026-12-22; decision 31, NFR-01): `make vm-test` boots the built image in QEMU and runs
   the M1 checks that need no phone hardware. Passes on rootfs `20261222145810`, fails on two deliberately broken copies
   (testing.md *VM test*).
-- [ ] Kernel serial console for the VM: `console=ttyAMA0` in `sheen.cfg`, before `console=tty0`, which stays last so
-  `/dev/console` doesn't change on the phone. Built and works in the VM; M1 check 1 still to do on the phone.
+- [x] Kernel serial console for the VM: `console=ttyAMA0` in `sheen.cfg`, before `console=tty0`, which stays last so
+  `/dev/console` doesn't change on the phone. Works in the VM, and M1 check 1 passed on the phone in a RAM boot (2026-12-22).
 - [x] A directory and package for services that every image ships (`services/base`, `sheen-services`), separate from
   `services/dev`. `make services-check` validates `base` alone, because it must work without the dev services, and then
   both as one set (FR-07, FR-12). `boot-good` stays in `dev` for now: it watches dhcpd and sshd, which only dev images
   have. It moves with the compositor.
 - [ ] eudev as a supervised service, plus a run-once service that runs `udevadm trigger` and `udevadm settle`.
-  **Built and passes `make vm-test`; not tested on the phone yet.** The
+  **Works in a RAM boot on the phone (2026-12-22, testing.md);** M2 check 2 waits for the compositor. The
   compositor starts after that one, because a running eudev doesn't mean the devices are ready. Add the needed
   kernel module packages to the image: display, GPU, touch, battery, charger, RTC, the display clocks
   (`SDM_DISPCC_845`) and `evdev` (built in on 6.11.3, a module on 7.x; without it there is no `/dev/input/event*`). The supervisor gives a service
@@ -89,20 +89,22 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   in `init-manager-sheen.inc` and `install-system-b.sh`. Verified by `make services-check` and M2 checks 1–2.
 - [ ] GPU firmware recipe `firmware-google-sargo`, pinned by commit and checksum (FR-20, NFR-05, decision 26), plus
   `a630_sqe.fw` and `a630_gmu.bin` from oe-core's `linux-firmware-qcom-adreno-a630` (the same names on 7.3.7).
-  **Built; not tested on the phone yet.** The device tree asks for `qcom/sdm670/sargo/a615_zap.mbn`. The kernel also loads
-  it in the split form that Google ships, so pmaports' extra join step isn't needed. Verified by bitbake's checksum check
+  **Loads on the phone (RAM boot, 2026-12-22);** check 3 waits for the compositor.
+  The device tree asks for `qcom/sdm670/sargo/a615_zap.mbn`. The kernel also loads it in the split form that Google ships, so pmaports' extra join step isn't needed. Verified by bitbake's checksum check
   in `make build` and M2 check 3.
 - [ ] Mesa with freedreno, EGL, GLES and GBM, and only the distro features they need, `opengl` and `wayland` (FR-20,
-  decision 21). **Built; not tested on the phone yet.** Before there is a compositor, `kmscube` (`bitbake kmscube`, copied
-  to the phone by hand, never in an image) shows whether the GPU works. M2 check 3.
-- [ ] RAM-boot image size: installing and recovery both depend on it (decisions 23, 24), and modules, Mesa and firmware
+  decision 21). **`kmscube` runs on `FD615` at 59.9 fps (RAM boot, 2026-12-22);** check 3 waits for the
+  compositor. `kmscube` (`bitbake kmscube`, copied to the phone by hand, never in an image) tests the GPU without a compositor. M2 check 3.
+- [x] RAM-boot image size: installing and recovery both depend on it (decisions 23, 24), and modules, Mesa and firmware
   make it bigger. The bootloader's `max-download-size` is 256 MiB (`0x10000000`, read on 2026-12-22; with Mesa,
-  modules and firmware the image is 23 MB). Check a real RAM boot of this image, then add a build-time size limit
-  (NFR-01).
+  modules and firmware the image is 23 MB). A RAM boot of this image worked on 2026-12-22, and the build now fails
+  above the limit (`SHEEN_BOOTIMG_MAX_SIZE`, NFR-01).
 - [ ] Build setup for the compositor: host libraries in `devenv.nix`, and packaging that doesn't break
   `sheen-core.bb`, whose `rmdir ${bindir}` fails on a third binary (NFR-05).
 - [ ] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user
-  (FR-20, T9, T11). Move `boot-good` to `services/base` and add the compositor to the services it watches (decision
+  (FR-20, T9, T11). A udev rule gives the display card and the input event nodes to the compositor's own group, because
+  they are in two groups by default and a service gets only one. Move `boot-good` to `services/base` and
+  add the compositor to the services it watches (decision
   30); dev images still have to watch sshd too. Host tests for logic, M2 checks 3–5.
 - [ ] Input: touch, gestures, power and volume keys (FR-21). Host tests for gesture and key logic, M2 checks 6–8.
 - [ ] Shell: app grid and launcher, status bar, volume level (FR-22, M2 part). Host tests for layout, app list and
@@ -112,8 +114,10 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   who creates the Wayland socket's directory (`/run` is root-only and services get only `PATH`, FR-05), and how open
   apps end when the compositor or launcher dies. Host tests for request and list parsing, M2 checks 9, 14 and 16.
 - [ ] Clock (owner, 2026-12-22): a make command sets the phone's time from the PC over SSH; the time zone is a build
-  setting. Use the phone's RTC to keep the time across reboots if it can (check on the phone; its driver is a module,
-  so the kernel may not load the time by itself). Network time follows in M3, a time zone setting in M5 (FR-22).
+  setting. The kernel reads the phone's RTC at boot, but the RTC can't be set: the device tree gives the driver no
+  place to store an offset, so the clock starts in January 1970 (seen 2026-12-22). SheenOS has to store the offset in a
+  root-owned file when the time is set, and apply it at boot. Check first that the RTC keeps counting across a reboot and
+  a power-off. Network time follows in M3, a time zone setting in M5 (FR-22).
   M2 check 10.
 - [ ] Failure behaviour of the display stack (GPU firmware, panel or touch missing; compositor crash loop): SSH stays up
   and the log names the cause (NFR-07). M2 check 17.

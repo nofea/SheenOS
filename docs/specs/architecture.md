@@ -115,7 +115,8 @@ other dependency counts as ready while it is running.
 ```
 Android bootloader (unlocked)
   -> boot_b: Android boot image v0, Image.gz with sdm670-google-sargo.dtb appended, empty ramdisk
-  -> kernel, forced cmdline: root=PARTLABEL=system_b rootfstype=ext4 rootwait rw init=/sbin/init console=tty0
+  -> kernel, forced cmdline: root=PARTLABEL=system_b rootfstype=ext4 rootwait rw init=/sbin/init
+     console=ttyAMA0 (only the VM has it) console=tty0
      (the empty ramdisk has no /init, so the kernel mounts root=. RAM boot, decision 23: the ramdisk
       holds the rootfs and the kernel runs its /init -> /sbin/init instead)
   -> /sbin/init = sheen-init (PID 1): mounts /proc /sys /dev /run /tmp, cgroup2
@@ -183,8 +184,12 @@ make flash-b  ──► fastboot flash boot_b, set_active b
   boots leave no log. If M1 fails silently, add a `ramoops` node to the DT.
 - **cmdline force.** It also drops `androidboot.*` arguments, which nothing uses yet. Revisit if a
   driver needs a bootloader-provided argument (for example a panel or serial number).
-- **Kernel modules.** `DRM_MSM` and some other drivers are modules (`=m`). M1 doesn't need them. M2 adds
-  module loading through eudev (decision 27).
+- **Display clock warnings at boot.** When `msm` loads, the kernel logs "DSI PLL(0) lock failed" and two warnings about
+  `dsi0_phy_pll_out_dsiclk` (`clk.c`). Harmless as far as we can tell (kernel source and the 2026-12-22 run): registering
+  the display clocks takes over one that the bootloader left on, and that tries to start the PLL before the display PHY is
+  set up. The real start later works, and the display runs. Look again if the screen fails to come back (M2 check 7).
+- **Idle clocks stay on.** The kernel keeps some bus and power clocks up ("sync_state() pending") until the modem, video
+  and camera drivers load. No harm in M2; it matters for battery life (M7, NFR-03).
 - **`poweroff` on USB power.** With the cable plugged in, the phone shuts down cleanly but is running SheenOS
   again about 15 s later. Probable cause, not proven: USB power wakes it. `androidboot.bootreason` is `reboot`
   either way, so it can't tell the cases apart. Accepted for M1 by the owner (2026-12-22); M7 fixes it.

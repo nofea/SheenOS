@@ -25,6 +25,12 @@ sheen_mkbootimg() {
         --kernel ${WORKDIR}/${KERNEL_IMAGETYPE}-dtb \
         --ramdisk "$2" \
         --output "$1"
+
+    size=$(stat -c %s "$1")
+
+    if [ "$size" -gt ${SHEEN_BOOTIMG_MAX_SIZE} ]; then
+        bbfatal "$1 is $size bytes, but the bootloader accepts only ${SHEEN_BOOTIMG_MAX_SIZE}"
+    fi
 }
 
 do_sheen_bootimg() {
