@@ -89,7 +89,7 @@ flowchart TB
 |-----------|-------|----------------|
 | `sheen-init` | `rust/sheen-init` | PID 1: early mounts, start and restart the supervisor, reap orphans, reboot and power-off. No parsing and no config, because a crash here panics the kernel |
 | `sheen-service-spec` | `rust/sheen-service-spec` | Library: typed, validated TOML service definitions and dependency ordering |
-| `sheen-supervisor` | `rust/sheen-supervisor` | Loads service files, kills what a crashed supervisor left in the services' cgroups, starts services in order, restarts by policy, cgroups, log capture, `--check` mode for the build host |
+| `sheen-supervisor` | `rust/sheen-supervisor` | Takes a single-instance lock (`/run/sheen/supervisor.lock`), loads service files, kills what a crashed supervisor left in the services' cgroups, starts services in order, restarts by policy, cgroups, log capture, `--check` mode for the build host |
 | Service files | `services/` | One TOML file per service, validated by `make check` and installed to `/etc/sheen/services` |
 | Yocto layer | `meta-sheenos/` | Machine `sargo`, distro `sheenos`, kernel, boot image class, images, packaging of the Rust workspace |
 

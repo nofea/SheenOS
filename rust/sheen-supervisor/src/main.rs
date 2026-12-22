@@ -11,9 +11,11 @@
 
 mod cgroup;
 mod load;
+mod lock;
 mod logbook;
 mod runner;
 
+use std::io::ErrorKind;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
@@ -35,6 +37,9 @@ const SERVICES_DIR: &str = "/etc/sheen/services";
 
 /// The system log file.
 const LOG_PATH: &str = "/run/sheen/log";
+
+/// The lock that keeps a second supervisor from running.
+const LOCK_PATH: &str = "/run/sheen/supervisor.lock";
 
 /// How often the main loop reaps children and checks restart timers.
 const TICK: Duration = Duration::from_millis(200);
@@ -111,14 +116,32 @@ fn check(dir: &Path) -> ExitCode {
 ///
 /// # Returns
 ///
-/// Success after an orderly stop, failure if the services cannot be loaded.
+/// Success after an orderly stop, failure if another supervisor is running or
+/// the services cannot be loaded.
 fn run() -> ExitCode {
+    // Before anything else: an orphan that root started in the background has
+    // PID 1 as its parent too, and must not touch the live log or services.
+    let lock = lock::acquire(Path::new(LOCK_PATH));
+
+    if let Err(error) = &lock {
+        if error.kind() == ErrorKind::WouldBlock {
+            eprintln!("sheen-supervisor: refusing to run: {LOCK_PATH}: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
+
     let logbook = Logbook::start(PathBuf::from(LOG_PATH));
     logbook.line(
         SELF_NAME,
         &format!("sheen-supervisor {} starting", env!("CARGO_PKG_VERSION")),
     );
     install_stop_handler(&logbook);
+
+    // A broken lock file is no reason to leave the phone without services,
+    // SSH included; only the protection against a second supervisor is lost.
+    if let Err(error) = &lock {
+        logbook.line(SELF_NAME, &format!("running without a lock: {LOCK_PATH}: {error}"));
+    }
 
     let Some(mut runner) = load_runner(&logbook) else {
         // Exiting would make init restart us in a loop on the same bad
