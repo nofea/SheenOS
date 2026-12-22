@@ -1,6 +1,6 @@
 # SheenOS architecture
 
-Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07, 23 on 2026-12-21).
+Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07, 23 on 2026-12-21, 24 on 2026-12-22).
 Related: [requirements.md](requirements.md) · [security.md](security.md) · [roadmap.md](roadmap.md) · [testing.md](testing.md)
 
 ## Overview
@@ -41,6 +41,7 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 21 | Distro features | `INIT_MANAGER = "sheen"` (own include in `meta-sheenos`) and `DISTRO_FEATURES_DEFAULTS = ""`; `DISTRO_FEATURES` lists every feature explicitly | oe-core wrynose defaults to systemd + usrmerge plus x11, bluetooth, ptest and more, which pulled systemd into a system that doesn't use it. Delegated decision |
 | 22 | Dev rootfs mount | Read-write until M6; `sheen-init` remounts `/` read-only at shutdown. Decision 9's read-only rootfs arrives with dm-verity at M6 | dropbear must generate and keep its host key on the phone. A build-time key would put a private key in every artifact, and a per-boot key on tmpfs teaches ignoring host-key warnings. Chosen by the owner |
 | 23 | Installing the rootfs | The build also makes a RAM-boot image (`-ramboot.img`: same kernel, the whole rootfs as a cpio.gz ramdisk). `fastboot boot` runs it without writing anything, and `scripts/install-system-b.sh` writes the ext4 image raw to `system_b` over SSH and reads it back to verify. The bootloader flashes only `boot_b` | The bootloader refuses to flash `system_b` ("Partition should be flashed in fastbootd", 2026-12-21), and fastbootd would write it as a logical partition, not the raw ext4 that `root=PARTLABEL=system_b` mounts. The RAM boot also tests the whole OS without flashing. Its dropbear host key changes every boot, so the installer alone skips host-key checking (link is a direct USB cable). Chosen by the owner |
+| 24 | Recovery | Recovery is fastboot: RAM-boot a known-good image, then reinstall slot B from it. It doesn't depend on slot A, and postmarketOS is no longer the fallback. A tested set of images is kept outside the build output, in `~/.local/share/sheenos/known-good/<rootfs timestamp>` (steps in [testing.md](testing.md#recovery)) | Slot A turned out to hold stock Android that doesn't boot, not postmarketOS (2026-12-22), and the owner doesn't need postmarketOS. The RAM boot and reinstall were proven the same day. Trade-off accepted by the owner: no second system boots by itself, so recovery needs the PC and a cable. Automatic fallback arrives with M9 (FR-71) |
 
 ## Components
 
@@ -80,7 +81,7 @@ flowchart TB
 |-----------|-------|----------------|
 | `sheen-init` | `rust/sheen-init` | PID 1: early mounts, start and restart the supervisor, reap orphans, reboot and power-off. No parsing and no config, because a crash here panics the kernel |
 | `sheen-service-spec` | `rust/sheen-service-spec` | Library: typed, validated TOML service definitions and dependency ordering |
-| `sheen-supervisor` | `rust/sheen-supervisor` | Loads service files, starts them in order, restarts by policy, cgroups, log capture, `--check` mode for the build host |
+| `sheen-supervisor` | `rust/sheen-supervisor` | Loads service files, kills what a crashed supervisor left in the services' cgroups, starts services in order, restarts by policy, cgroups, log capture, `--check` mode for the build host |
 | Service files | `services/` | One TOML file per service, validated by `make check` and installed to `/etc/sheen/services` |
 | Yocto layer | `meta-sheenos/` | Machine `sargo`, distro `sheenos`, kernel, boot image class, images, packaging of the Rust workspace |
 
@@ -117,17 +118,20 @@ carries an empty cpio archive.
 
 | Partition | Use now | Use later |
 |-----------|---------|-----------|
-| `boot_a`, `system_a` | postmarketOS: the fallback (NFR-01) | SheenOS slot A (M9) |
+| `boot_a`, `system_a` | Stock Android 12 that no longer boots; unused, and not a fallback (decision 24) | SheenOS slot A (M9) |
 | `boot_b`, `system_b` | SheenOS dev image (ext4 rootfs) | SheenOS slot B |
-| `userdata` | untouched | LUKS2 data partition (M6) |
+| `userdata` | An old postmarketOS install, unused; SheenOS doesn't write here | LUKS2 data partition (M6), which erases it |
 | `vbmeta_*`, `modem_*`, `persist`, EFS, bootloader | never written | never written (NFR-01). The modem firmware is read from them (M3) |
 
 `system_a`/`system_b` are the retrofit dynamic-partition "super" halves (`mmcblk0p68/69`). The bootloader's
 fastboot refuses to write them (verified 2026-12-21), so `system_b` is written raw from a RAM-booted
 SheenOS (decision 23). That overwrites slot B's dynamic-partition metadata, which only Android uses.
 
-postmarketOS is on `boot_a`, with its rootfs outside `system_b`: it still boots after `system_b` was
-overwritten (2026-12-21). The owner can't log in to it, but it proves slot A boots (NFR-01).
+Slot A, checked on the phone 2026-12-22: `boot_a` holds stock Android 12 (2022-05 patch level). Selecting
+slot A ends in Android recovery ("No command"), likely because `system_b`, half of Android's shared super
+partition, was overwritten. postmarketOS is installed in `userdata`, with its own boot and root partitions.
+Its boot image was probably in `boot_b` and replaced on 2026-12-21 (inferred, not proven). An earlier version
+of this section wrongly said that postmarketOS was on `boot_a`.
 
 ## Data flow
 
@@ -139,7 +143,7 @@ overwritten (2026-12-21). The owner can't log in to it, but it proves slot A boo
 ## Development and delivery
 
 ```
-devenv shell  ──► make check (fmt, clippy, tests, service files, shellcheck, actionlint, cargo-deny, gitleaks)
+devenv shell  ──► make check (fmt, clippy, tests, service files, shellcheck, actionlint, source pins, cargo-deny, gitleaks)
 make ci       ──► the same, inside the podman image ci/Containerfile   ◄── GitHub Actions on every push
 make build    ──► kas-container (podman) ──► build/tmp/deploy/images/sargo/{boot.img, rootfs.ext4}
 make boot-ram ──► fastboot boot (whole OS in RAM) ──► make install-b (system_b over SSH)
@@ -165,5 +169,12 @@ make flash-b  ──► fastboot flash boot_b, set_active b
   driver needs a bootloader-provided argument (for example a panel or serial number).
 - **Kernel modules.** `DRM_MSM` and some other drivers are modules (`=m`). M1 doesn't need them. M2 adds
   module loading (`kernel-modules` + a `modprobe` service, or build them in).
+- **`poweroff` on USB power.** With the cable plugged in, the phone shuts down cleanly but is running SheenOS
+  again about 15 s later. Probable cause, not proven: USB power wakes it. `androidboot.bootreason` is `reboot`
+  either way, so it can't tell the cases apart. Accepted for M1 by the owner (2026-12-22); M7 fixes it.
+- **Slot B is never marked successful.** `fastboot` reports `slot-successful: no`, since SheenOS never reports
+  a good boot. `androidboot.slot_retry_count` read 2, then 1 on later boots, and fastboot later reported 2.
+  Not confirmed as a problem. If slot B ever stops being chosen, try `fastboot set_active b`. M9 (FR-71)
+  investigates.
 - **License** not chosen yet. Recipes say `CLOSED` and crates are `publish = false` (NFR-09).
 - **Firmware** (`firmware-google-sargo`, sources pinned in pmaports) is packaged at M3.

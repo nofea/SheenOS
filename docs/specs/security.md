@@ -67,7 +67,7 @@ so treat them as unverified until someone checks them.
 
 ## Lifecycle
 
-- **Updates:** A/B with fallback (M9). Until then, flashing slot B with slot A as the fallback (NFR-01).
+- **Updates:** A/B with fallback (M9). Until then, slot B is reinstalled from fastboot with a known-good image (NFR-01, decision 24).
 - **Field debugging:** logs only (`/run/sheen/log`, pstore once the device tree has a `ramoops` node).
   Settings will export them (M9).
 - **Developer mode:** dev access lives in one package, `sheen-dev-access`, installed only by `sheenos-image-dev`.
@@ -76,12 +76,14 @@ so treat them as unverified until someone checks them.
 
 ## Accepted risks
 
-The owner accepted the kernel risk on 2026-12-21. The bootloader risk is still proposed and waits for the owner's explicit acceptance.
+The owner accepted the kernel risk on 2026-12-21 and the recovery and supervisor risks on 2026-12-22. The bootloader risk is still proposed and waits for the owner's explicit acceptance.
 
 | Risk | Reason | Accepted by | Date | Revisit when |
 |------|--------|-------------|------|--------------|
 | Unlocked bootloader allows evil-maid attacks (T2) | Relocking the sargo bootloader with custom keys for a non-Android OS is not known to work. Decision 9 already assumes it stays unlocked | *pending* | — | A supported way to relock with custom keys appears |
 | 6.11.3 kernel is past upstream support | It is the version whose config is known to boot sargo | Owner | 2026-12-21 | The 7.x follow-up right after M1 exits: move to sdm670-mainline 7.x |
+| No second system boots by itself, so a broken slot B leaves the phone unusable until it is recovered with a PC and a cable (decision 24) | Slot A's Android doesn't boot, the owner doesn't need postmarketOS, and recovery from fastboot is proven | Owner | 2026-12-22 | M9 adds the automatic A/B fallback (FR-71), or the phone becomes the daily driver earlier |
+| A second `sheen-supervisor` that root starts in the background can pass the start guard, kill the running services and compete with the real one, dropping SSH until a reboot | It takes root and a deliberate start by hand; normal boots, crashes and restarts are not affected. Reproduced in a container | Owner | 2026-12-22 | The next image (7.x kernel follow-up), which adds a single-instance lock (roadmap.md) |
 
 ## Pending decisions
 

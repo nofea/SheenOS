@@ -15,13 +15,13 @@ IDs are stable. Never renumber them. Mark a dropped requirement *Withdrawn* inst
 | ID | Requirement | Acceptance criterion | Milestone |
 |----|-------------|----------------------|-----------|
 | FR-01 | The phone boots the SheenOS kernel and runs `sheen-init` as PID 1. | `ps` shows `/sbin/init` (sheen-init) as PID 1. | M1 |
-| FR-02 | PID 1 mounts the early filesystems (`/proc`, `/sys`, `/dev`, `/run`, `/tmp`, cgroup2), starts the supervisor, restarts it if it dies, and reaps orphans. | Killing `sheen-supervisor` restarts it within 10 s, and no zombies pile up. | M1 |
+| FR-02 | PID 1 mounts the early filesystems (`/proc`, `/sys`, `/dev`, `/run`, `/tmp`, cgroup2), starts the supervisor, restarts it if it dies, and reaps orphans. | Killing `sheen-supervisor`, with `SIGTERM` or `SIGKILL`, restarts it within 10 s with exactly one supervised instance of each long-running service, and no zombies pile up. | M1 |
 | FR-03 | The supervisor starts services from `/etc/sheen/services/*.toml` in dependency order (`after`). | Services start in an order that respects every `after`; a dependency cycle is reported and nothing starts. | M1 |
 | FR-04 | The supervisor restarts services by policy (`never`, `on-failure`, `always`) with exponential back-off from 1 s up to 30 s. | Killing `dropbear` restarts it; a crash-looping service waits up to 30 s between restarts. | M1 |
 | FR-05 | Each service runs in its own cgroup as its configured user, with an empty environment except `PATH`. | `/sys/fs/cgroup/<service>/cgroup.procs` lists the service and every child it forks. | M1 |
 | FR-06 | Service output and lifecycle events go to `/run/sheen/log`, size-limited with rotation. | The log shows start/exit lines and service output, and it never grows past 2 × 1 MiB. | M1 |
 | FR-07 | `sheen-supervisor --check <dir>` validates service files on the build host. | `make check` fails on a malformed or cyclic service file. | M1 |
-| FR-08 | Reboot and power-off are orderly: services get `SIGTERM` and a grace period before `SIGKILL`, then filesystems are synced and `/` is remounted read-only. | `reboot` over SSH reboots, and the next boot logs no ext4 journal recovery. | M1 |
+| FR-08 | Reboot and power-off are orderly: services get `SIGTERM` and a grace period before `SIGKILL`, then filesystems are synced and `/` is remounted read-only. | `reboot` over SSH reboots, `poweroff` powers off with the USB cable unplugged (M7 covers USB power, see [roadmap.md](roadmap.md)), and the next boot after each logs no ext4 journal recovery. | M1 |
 
 ### Developer access
 
@@ -85,7 +85,7 @@ IDs are stable. Never renumber them. Mark a dropped requirement *Withdrawn* inst
 
 | ID | Requirement | Target | Milestone |
 |----|-------------|--------|-----------|
-| NFR-01 | Recovery: every build can be undone from the bootloader. | `fastboot set_active a` or reflashing always recovers. Nothing ever overwrites the bootloader, `persist`, `modem` or the EFS partitions. | All |
+| NFR-01 | Recovery: every build can be undone from the bootloader. | From fastboot, a known-good image boots from RAM with SSH, and can be reinstalled to slot B and boots (decision 24). Recovery doesn't depend on slot A. Nothing ever overwrites the bootloader, `persist`, `modem` or the EFS partitions. | All |
 | NFR-02 | Boot time from power key to home screen. | ≤ 30 s (assumption, revisit at M2). | M2 |
 | NFR-03 | Battery life in light daily use. | ≥ 1 day; ≤ 3 %/h with the screen off and suspended (assumption, revisit at M7). | M7 |
 | NFR-04 | Memory safety: all own code is Rust; `unsafe` only with a `// SAFETY:` comment. | `make check` passes; every `unsafe` block has a SAFETY comment. | All |

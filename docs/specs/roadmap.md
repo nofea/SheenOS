@@ -6,7 +6,7 @@ the one before it to boot.
 
 | Milestone | Status |
 |-----------|--------|
-| M1 Boot to own init + USB SSH | **In progress.** First boot on the phone 2026-12-21, from RAM and from slot B; checks 1–12 pass; check 13 (reworded for FR-08's no-journal-recovery), check 15 (FR-02, no zombies) and check 14 (slot A fallback, run last) still to run |
+| M1 Boot to own init + USB SSH | **Done 2026-12-22.** All 15 on-device checks pass on rootfs `20261222005817`; check 14 was changed by the owner (decision 24) |
 | M2 Display, compositor, touch | Not started |
 | M3 D-Bus, modem: SMS and data, Wi-Fi | Not started |
 | M4 Audio and voice calls | Not started |
@@ -21,14 +21,36 @@ the one before it to boot.
 **Scope:** `sheen-init`, `sheen-service-spec`, `sheen-supervisor`; kernel + boot image for sargo;
 `sheenos-image-dev` with USB NCM, udhcpd and key-only dropbear; devenv, podman CI, specs.
 **Requirements:** FR-01…FR-08, FR-10, FR-11, NFR-01, NFR-04…NFR-07.
-**Exit criteria:** `make check` and `make ci` pass; `make build` produces `boot.img` and `rootfs.ext4`;
-the M1 on-device checklist passes.
-**Open (2026-12-21):** how to verify NFR-05 is undecided. Proposed: a second `make build` with a manifest
-diff against the 2026-12-21 image, plus a pin check in `make check` (every kas repo has a `commit:`, no
-`AUTOREV`). The 2026-12-21 image predates this run's Rust changes, so decide whether checks 1–15 rerun on a
-rebuilt image. Then run checks 13, 15 and 14 (14 last) on the phone.
-**Follow-ups right after exit:** move the kernel to sdm670-mainline 7.x (security.md), pin a fresh
-kernel config; add a `ramoops` DT node if boot debugging needs it.
+**Exit criteria:** `make check` and `make ci` pass; `make build` produces the boot, RAM-boot and
+`rootfs.ext4` images (names in the Makefile); the M1 on-device checklist passes.
+**Closing tasks** (decided by the owner 2026-12-22):
+- [x] Pin check in `make check`: fails if a kas repo with a `url:` has no full 40-hex `commit:`, or a
+  file under `kas/` or `meta-sheenos/` uses `AUTOREV` (NFR-05). Prove it fails on a bad input.
+- [x] Crash recovery: at start-up the supervisor kills whatever a crashed supervisor left in its services'
+  cgroups, then starts services normally (FR-02).
+- [x] Host test: `sheen-supervisor --check` exits with failure on a malformed and on a cyclic set (FR-07).
+- [x] Rebuild with `make build` and diff the package manifest against the 2026-12-21 image: same packages
+  and versions (NFR-05). Identical on 2026-12-22 (rootfs `20261222005817`).
+- [x] Discovered while working: the image had no `poweroff` command, because oe-core's BusyBox leaves it off.
+  `busybox_%.bbappend` enables it (FR-08).
+- [x] Discovered while working: `usb-gadget.sh` can resume a half-configured gadget, and the supervisor refuses
+  to start when run directly from a shell, because its start-up now kills what runs in the services' cgroups (FR-02).
+- [x] Run all 15 on-device checks on the rebuilt image, because the 2026-12-21 image predates the
+  supervisor changes in `7ffe0f3`: a RAM boot to confirm SSH, then the full list on slot B. Passed 2026-12-22.
+  `poweroff` is accepted for M1 with the cable unplugged only (M7), and check 14 now tests recovery from
+  fastboot instead of postmarketOS on slot A (testing.md).
+
+**Follow-ups right after exit:**
+- [ ] Move the kernel to sdm670-mainline 7.x (security.md) and pin a fresh kernel config. In the same change,
+  correct the comment in `sheen.cfg` that says slot A keeps postmarketOS; editing it alone would only force a
+  kernel rebuild.
+- [ ] In the same image, close the gap in the supervisor's start guard (FR-02, accepted risk in security.md).
+  The guard only checks that the parent is PID 1, which is also true for an orphan: a supervisor that root starts
+  in the background, and whose shell has exited, passes it, kills the running services and competes with the
+  real one. Proposed: a single-instance lock, an exclusive `flock` on a file under `/run/sheen`, taken before
+  leftovers are killed. The kernel releases it when a supervisor dies, so crash recovery still works. Services
+  must not inherit the lock's file descriptor.
+- [ ] Add a `ramoops` DT node if boot debugging needs it.
 
 ## M2: Display, compositor, touch
 
@@ -69,6 +91,10 @@ limiting; emergency call from the lock screen.
 ## M7: Power
 
 **Scope:** s2idle; wake sources (modem IRQ, RTC, power key); D-Bus wake-lock service.
+**Tasks carried over:**
+- [ ] `poweroff` with the USB cable plugged in: stay off, or show a charging screen, instead of starting
+  SheenOS again after about 15 s (found in M1, architecture.md *Open items*).
+
 **Requirements:** FR-60, FR-61, FR-62, NFR-03.
 **Exit:** a full day of light use on one charge; an incoming call wakes the phone within 5 s.
 
@@ -83,5 +109,10 @@ limiting; emergency call from the lock screen.
 
 **Scope:** RAUC or SWUpdate (decision card at M9 start); bundle signing outside the repo; boot-count
 fallback; `sheenos-image` release recipe without `sheen-dev-access`; log export in settings.
+**Tasks carried over:**
+- [ ] Investigate slot B's boot status for FR-71: SheenOS never marks its slot successful, and the retry count
+  has been seen to change (architecture.md *Open items*). Until then, if slot B stops being chosen, try
+  `fastboot set_active b`.
+
 **Requirements:** FR-12, FR-50, FR-70, FR-71, FR-72, NFR-07.
 **Exit:** an update installs to the inactive slot; a broken update rolls back by itself; a tampered bundle is rejected.
