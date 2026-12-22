@@ -12,6 +12,7 @@ Status: Approved 2026-12-07. Related: [requirements.md](requirements.md) · [roa
 | 4. Supply chain | RustSec advisories, licenses, sources (`cargo deny`); secrets in history (`gitleaks`) | Host, CI | `make security` |
 | 4b. Source pins | Every kas repo with a `url:` has a full 40-hex `commit:`, and nothing under `kas/` or `meta-sheenos/` uses `AUTOREV` (NFR-05) | Host, CI | `make pins-check` (first runs `scripts/check-pins-test.sh`, which proves that it rejects bad input) |
 | 5. Image build | bitbake parse, then the full image with checksummed sources | Host (kas-container) | `make parse`, `make build` |
+| 5b. VM | The built image, in QEMU (decision 31): the M1 checks that don't need phone hardware, listed under [VM test](#vm-test). A pass never ticks an on-device check | Host, after `make build` | `make vm-test` |
 | 6. On device | The milestone checklists below | Phone over USB | manual, scripted where practical |
 
 `make check` runs layers 1–4 and is what CI runs. `make ci` runs it inside the podman CI image
@@ -24,6 +25,25 @@ Status: Approved 2026-12-07. Related: [requirements.md](requirements.md) · [roa
 - A bug found on the device gets a host test first, if its logic can run on the host.
 - Tests never need root, network or the phone.
 - Each checklist item names the requirement it verifies.
+
+### VM test
+
+`make vm-test` boots the image from the last `make build` in three QEMU VMs at once (decision 31) and takes about a
+minute. Run it before every phone session.
+
+| VM | M1 checks it runs |
+|----|-------------------|
+| Installed: rootfs on `system_b` | 4–8, 11, 12, 13, 18 (the partition table is compared before and after) |
+| Crash: the same, with processes killed | 4, 9, 10, 15, 16 |
+| RAM: rootfs as the ramdisk | 4, 17 |
+
+It can't run checks 1–3, 14 and 19: they need the screen, USB, the bootloader or fastboot. It doesn't test `boot.img`, the
+device tree or the phone's own `usb-gadget.sh` either. Until the kernel gets a serial console (roadmap.md, M2), a VM that
+doesn't boot shows only that SSH never answered.
+
+Run on 2026-12-22 with rootfs `20261222145810`: all 23 steps pass in 51 s. Two throwaway copies broken on purpose both fail
+it: one with password login allowed and sshd not restarted (checks 5, 9, 10, 15, 16, 18), one with a supervisor that
+doesn't start (check 4).
 
 ## On-device checklists
 

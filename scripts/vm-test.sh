@@ -1,0 +1,412 @@
+#!/bin/sh
+# Boots the built image in QEMU and runs the on-device checks that need no phone
+# hardware (decision 31; the numbers are the M1 checklist's in testing.md). A pass
+# doesn't replace the check on the phone. Needs the devenv profile "vm".
+# Usage: vm-test.sh DEPLOY_DIR
+#
+# Three VMs run at once, because the checks disturb each other: one is left alone
+# to be marked as a good boot, one gets its services killed, one boots from RAM.
+set -eu
+
+DEPLOY=${1:?usage: vm-test.sh DEPLOY_DIR}
+ROOTFS=$DEPLOY/sheenos-image-dev-sargo.rootfs.ext4
+RAMDISK=$DEPLOY/sheenos-image-dev-sargo.rootfs.cpio.gz
+KERNEL=$DEPLOY/Image.gz
+VM_GADGET=$(dirname "$0")/vm/usb-gadget.sh
+GADGET=usr/libexec/sheen/usb-gadget.sh
+
+# A boot takes about 7 s; this leaves room for a busy PC.
+BOOT_SECONDS=90
+SECTOR=512
+SYSTEM_B_START=8192
+
+for file in "$ROOTFS" "$RAMDISK" "$KERNEL"; do
+    if [ ! -f "$file" ]; then
+        echo "$file not found: run 'make build' first" >&2
+        exit 1
+    fi
+done
+
+WORK=$(mktemp -d)
+VMS=""
+
+# Stops the VMs and removes their disks. Each QEMU dies with the shell that
+# started it (see start_vm), so only those shells need to be stopped.
+cleanup() {
+    for pid in $VMS; do
+        kill "$pid" 2>/dev/null || true
+    done
+
+    wait
+    rm -rf "${WORK:?}"
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# --- Virtual machine ---------------------------------------------------------
+
+# Creates a VM's disk: the partitions boot-good looks for, with the flags that a
+# phone has after a flash (byte 0x17), and one more slot B partition to show that
+# nothing else is changed. The table is saved for unchanged_table.
+# Arguments: VM name.
+make_disk() {
+    sectors=$(($(stat -L -c %s "$ROOTFS") / SECTOR))
+    # 2048 sectors at the end hold the backup partition table.
+    truncate -s $(((SYSTEM_B_START + sectors + 2048) * SECTOR)) "$WORK/$1.img"
+    sfdisk --quiet "$WORK/$1.img" <<TABLE
+label: gpt
+start=2048, size=2048, name=boot_a
+start=4096, size=2048, name=boot_b, attrs="GUID:48,49,50,52"
+start=6144, size=2048, name=modem_b, attrs="GUID:48,49,50,52"
+start=$SYSTEM_B_START, size=$sectors, name=system_b
+TABLE
+    sfdisk --dump "$WORK/$1.img" > "$WORK/$1.table"
+}
+
+# Puts a copy of the rootfs, with the VM's network script, on a VM's system_b.
+# Arguments: VM name.
+install_rootfs() {
+    cp -L "$ROOTFS" "$WORK/$1.ext4"
+    chmod u+w "$WORK/$1.ext4"
+    debugfs -w -R "rm /$GADGET" "$WORK/$1.ext4" >/dev/null 2>&1
+    debugfs -w -R "write $VM_GADGET /$GADGET" "$WORK/$1.ext4" >/dev/null 2>&1
+
+    # debugfs exits with success even when a command fails.
+    debugfs -R "cat /$GADGET" "$WORK/$1.ext4" 2>/dev/null | cmp - "$VM_GADGET"
+
+    dd if="$WORK/$1.ext4" of="$WORK/$1.img" bs=$SECTOR seek=$SYSTEM_B_START conv=notrunc,sparse status=none
+}
+
+# Prints the ramdisk with the VM's network script added. The kernel unpacks
+# archives in order, so the last copy of a file wins.
+make_ramdisk() {
+    mkdir -p "$WORK/overlay/$(dirname "$GADGET")"
+    cp "$VM_GADGET" "$WORK/overlay/$GADGET"
+    cat "$RAMDISK"
+    (cd "$WORK/overlay" && echo "$GADGET" | cpio --quiet -o -H newc -R 0:0 | gzip)
+}
+
+# Starts a VM in the background and sets QEMU_PID. The kernel has no PCI, hence
+# the "-device" variants on the memory-mapped bus. Its command line is built in.
+# Arguments: VM name, SSH port on the PC, further QEMU options.
+start_vm() {
+    vm=$1
+    port=$2
+    shift 2
+    # pdeathsig: QEMU must not outlive this script, however it ends.
+    setpriv --pdeathsig KILL qemu-system-aarch64 -machine virt -cpu cortex-a76 -smp 4 -m 1024 \
+        -nodefaults -display none -serial "file:$WORK/$vm.console" -kernel "$KERNEL" \
+        -drive "if=none,id=disk,format=raw,file=$WORK/$vm.img" -device virtio-blk-device,drive=disk \
+        -netdev "user,id=net,net=172.16.42.0/24,host=172.16.42.2,hostfwd=tcp:127.0.0.1:$port-172.16.42.1:22" \
+        -device virtio-net-device,netdev=net "$@" &
+    QEMU_PID=$!
+}
+
+# Runs a command in the current VM. Its host key is remembered and must not
+# change, not even across a reboot (decision 22).
+# Arguments: ssh options and the command.
+vm_ssh() {
+    ssh -p "$port" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$WORK/$vm.hosts" \
+        -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes "$@"
+}
+
+# Runs a shell script from standard input in the current VM.
+in_vm() {
+    vm_ssh root@127.0.0.1 'sh -eu -s'
+}
+
+# --- Checks ------------------------------------------------------------------
+
+# Runs one check and reports it. A failure is counted, and its output shown.
+# Arguments: checklist number, what is checked, command.
+check() {
+    number=$1
+    what=$2
+    shift 2
+
+    if "$@" > "$WORK/$vm.output" 2>&1; then
+        echo "ok    $vm: check $number: $what"
+    else
+        echo "FAIL  $vm: check $number: $what"
+        sed 's/^/        /' "$WORK/$vm.output"
+        failures=$((failures + 1))
+    fi
+}
+
+# Tries a command once a second until it succeeds.
+# Arguments: seconds, command.
+within() {
+    seconds=$1
+    shift
+    deadline=$(($(date +%s) + seconds))
+
+    while ! "$@"; do
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            echo "not within $seconds s: $*"
+            return 1
+        fi
+
+        sleep 1
+    done
+}
+
+answers() {
+    kill -0 "$QEMU_PID" && echo true | in_vm
+}
+
+boot_id() {
+    echo 'cat /proc/sys/kernel/random/boot_id' | in_vm
+}
+
+# Succeeds if the boot ID differs from the one given, so it was a new boot.
+# Arguments: old boot ID.
+rebooted_since() {
+    boot=$(boot_id) && [ "$boot" != "$1" ]
+}
+
+password_refused() {
+    if message=$(vm_ssh -o PubkeyAuthentication=no root@127.0.0.1 true 2>&1); then
+        echo "logged in without a key"
+        return 1
+    fi
+
+    echo "$message"
+    echo "$message" | grep -q 'Permission denied (publickey)'
+}
+
+init_is_pid_1() {
+    in_vm <<'VM'
+test "$(tr '\0' ' ' < /proc/1/cmdline)" = "/sbin/init "
+readlink /proc/1/exe | grep -x /usr/sbin/sheen-init
+VM
+}
+
+# One supervisor, and exactly one udhcpd and one dropbear started by it, each in
+# its service's cgroup. A dropbear that belongs to PID 1 is a leftover.
+services_run() {
+    in_vm <<'VM'
+supervisor=$(pidof sheen-supervisor)
+echo "supervisor: $supervisor"
+
+started_by() {
+    for pid in $(pidof "$2"); do
+        if grep -qx "PPid:[[:space:]]*$1" "/proc/$pid/status" 2>/dev/null; then
+            echo "$pid"
+        fi
+    done
+}
+
+for service in dhcpd:udhcpd sshd:dropbear; do
+    pid=$(started_by "$supervisor" "${service#*:}")
+    echo "$service: $pid"
+    test "$(echo "$pid" | wc -w)" -eq 1
+    grep -qx "$pid" "/sys/fs/cgroup/${service%:*}/cgroup.procs"
+    test -z "$(started_by 1 "${service#*:}")"
+done
+VM
+}
+
+session_in_cgroup() {
+    in_vm <<'VM'
+cat /sys/fs/cgroup/sshd/cgroup.procs
+grep -qx "$$" /sys/fs/cgroup/sshd/cgroup.procs
+VM
+}
+
+log_is_complete() {
+    in_vm <<'VM'
+cat /run/sheen/log
+grep -qE '^\[[0-9.]+\] sshd: started, pid [0-9]+$' /run/sheen/log
+grep -qE '^\[[0-9.]+\] usb-gadget: exited: code 0$' /run/sheen/log
+grep -qE '^\[[0-9.]+\] dhcpd: udhcpd: started' /run/sheen/log
+VM
+}
+
+is_dev_image() {
+    echo 'cat /etc/sheen/dev-image' | in_vm | grep -q 'DEVELOPER IMAGE'
+}
+
+# Kills the SSH listener. The session that does it survives, as it's a child.
+kill_sshd() {
+    in_vm <<'VM'
+kill "$(sed -n 's/^.* sshd: started, pid //p' /run/sheen/log | tail -n 1)"
+VM
+}
+
+sshd_restarted() {
+    in_vm <<'VM'
+grep ' sshd: ' /run/sheen/log
+test "$(grep -c ' sshd: started, pid ' /run/sheen/log)" -eq 2
+grep -q ' sshd: exited: ' /run/sheen/log
+VM
+}
+
+supervisor_pid() {
+    echo 'pidof sheen-supervisor' | in_vm
+}
+
+# Succeeds if a supervisor other than the given one runs.
+# Arguments: old PID.
+supervisor_replaced() {
+    new=$(supervisor_pid) && [ "$new" != "$1" ]
+}
+
+# Kills the supervisor and expects a new one, with its services, within 10 s.
+# Arguments: signal.
+supervisor_recovers() {
+    old=$(supervisor_pid) || return 1
+    # The connection drops when the new supervisor kills the old SSH.
+    echo "kill -$1 $old" | in_vm || true
+    within 10 supervisor_replaced "$old" && within 10 services_run
+}
+
+no_zombies() {
+    in_vm <<'VM'
+! grep -l '^State:.*Z' /proc/[0-9]*/status 2>/dev/null
+VM
+}
+
+# The inner shell's parent exits first, so PID 1 is the second supervisor's parent.
+second_supervisor_refused() {
+    in_vm <<'VM'
+state() {
+    grep -E ' supervisor: |started, pid ' /run/sheen/log
+}
+
+before=$(state)
+(sh -c 'sleep 1; exec sheen-supervisor' > /tmp/second 2>&1 &)
+sleep 3
+cat /tmp/second
+grep -q 'another supervisor is already running' /tmp/second
+test "$before" = "$(state)"
+VM
+}
+
+# Arguments: a line that boot-good logs.
+boot_good_says() {
+    echo 'grep boot-good /run/sheen/log' | in_vm | grep "$1"
+}
+
+unchanged_table() {
+    sfdisk --dump "$WORK/$vm.img" | diff "$WORK/$vm.table" -
+}
+
+# The only change allowed is bit 54, "successful", on boot_b.
+only_boot_b_marked() {
+    echo sync | in_vm || return 1
+    sed '/name="boot_b"/s/50,52"/50,52,54"/' "$WORK/$vm.table" > "$WORK/$vm.expected"
+    sfdisk --verify "$WORK/$vm.img" && sfdisk --dump "$WORK/$vm.img" | diff "$WORK/$vm.expected" -
+}
+
+clean_filesystem() {
+    in_vm <<'VM'
+! dmesg | grep -iE 'EXT4-fs.*(recover|error)'
+VM
+}
+
+reboots() {
+    old=$(boot_id) || return 1
+    echo reboot | in_vm || true
+    within "$BOOT_SECONDS" rebooted_since "$old" && clean_filesystem
+}
+
+stopped() {
+    ! kill -0 "$QEMU_PID" 2>/dev/null
+}
+
+powers_off() {
+    echo poweroff | in_vm || true
+    within 30 stopped
+}
+
+# --- What each VM does -------------------------------------------------------
+
+# Each function runs in its own shell. If SSH never comes up, nothing else can be
+# checked. Its exit status says whether every check passed.
+
+installed_vm() {
+    failures=0
+    make_disk installed
+    install_rootfs installed
+    start_vm installed 22421
+    check 4 "SSH with the key" within "$BOOT_SECONDS" answers
+    test "$failures" -eq 0 || return 1
+
+    check 5 "no password login" password_refused
+    check 6 "sheen-init is PID 1" init_is_pid_1
+    check 7 "supervisor and services run" services_run
+    check 8 "an SSH session is in sshd's cgroup" session_in_cgroup
+    check 11 "the log has starts, exits and service output" log_is_complete
+    check 12 "developer image marker" is_dev_image
+    check 18 "boot-good marks the slot" within 60 boot_good_says 'exited: code 0'
+    check 18 "only boot_b's flag changed" only_boot_b_marked
+    check 13 "reboots with a clean filesystem" reboots
+    check 13 "powers off" powers_off
+
+    if stopped; then
+        start_vm installed 22421
+        check 13 "starts again" within "$BOOT_SECONDS" answers
+        check 13 "clean filesystem after power off" clean_filesystem
+    fi
+
+    test "$failures" -eq 0
+}
+
+crash_vm() {
+    failures=0
+    make_disk crash
+    install_rootfs crash
+    start_vm crash 22422
+    check 4 "SSH with the key" within "$BOOT_SECONDS" answers
+    test "$failures" -eq 0 || return 1
+
+    check 9 "kill dropbear" kill_sshd
+    check 9 "dropbear is restarted" within 10 sshd_restarted
+    check 10 "supervisor recovers from SIGTERM" supervisor_recovers TERM
+    check 10 "supervisor recovers from SIGKILL" supervisor_recovers KILL
+    check 15 "no zombies" no_zombies
+    check 16 "a second supervisor is refused" second_supervisor_refused
+    test "$failures" -eq 0
+}
+
+ram_vm() {
+    failures=0
+    make_disk ram
+    make_ramdisk > "$WORK/ram.cpio.gz"
+    start_vm ram 22423 -initrd "$WORK/ram.cpio.gz"
+    check 4 "SSH with the key" within "$BOOT_SECONDS" answers
+    test "$failures" -eq 0 || return 1
+
+    check 17 "boot-good leaves a RAM boot alone" within 60 boot_good_says 'not running from system_b'
+    check 17 "no slot is marked" unchanged_table
+    test "$failures" -eq 0
+}
+
+started=$(date +%s)
+
+for vm in installed crash ram; do
+    "${vm}_vm" > "$WORK/$vm.report" 2>&1 &
+    VMS="$VMS $!"
+done
+
+failed=0
+
+for pid in $VMS; do
+    wait "$pid" || failed=1
+done
+
+VMS=""
+
+for vm in installed crash ram; do
+    cat "$WORK/$vm.report"
+done
+
+if [ "$failed" -ne 0 ]; then
+    # Empty unless the kernel has a serial console.
+    tail -n 30 "$WORK"/*.console
+    echo "vm-test: FAILED after $(($(date +%s) - started)) s" >&2
+    exit 1
+fi
+
+echo "vm-test: passed in $(($(date +%s) - started)) s. The phone checks still have to be done."

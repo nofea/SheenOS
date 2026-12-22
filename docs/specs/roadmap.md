@@ -71,6 +71,12 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 **Not in M2:** signal indicator (M3), notifications (M5), on-screen keyboard (no requirement yet, see M5).
 **Requirements:** FR-20, FR-21, FR-22 (part), NFR-02, NFR-08.
 **Tasks** (start after the M1 follow-ups above pass on the phone):
+- [x] VM test, first task (owner, 2026-12-22; decision 31, NFR-01): `make vm-test` boots the built image in QEMU and runs
+  the M1 checks that need no phone hardware. Passes on rootfs `20261222145810`, fails on two deliberately broken copies
+  (testing.md *VM test*).
+- [ ] Kernel serial console for the VM: `console=ttyAMA0` in `sheen.cfg`, before `console=tty0`, which stays last so
+  `/dev/console` doesn't change on the phone. Goes into the next image the phone needs. Verified by kernel output in
+  `make vm-test` and by M1 check 1 on the phone.
 - [ ] A directory and package for services that every image ships (eudev, compositor), separate from `services/dev`,
   with `make services-check` validating both directories as one set, so an `after` can cross them (FR-07, FR-12).
   Move `boot-good` there too, and add the compositor to the services it watches (decision 30).

@@ -47,7 +47,7 @@ booted). M2 (display, compositor, touch) is in progress, see roadmap.md. Install
 | `meta-sheenos/` | Yocto layer: machine `sargo`, distro `sheenos`, kernel, boot image class, images |
 | `kas/sargo.yml` | Upstream layers, pinned to commits |
 | `ci/` | Podman CI image, built from the same devenv files |
-| `scripts/` | Host-side glue scripts (`install-system-b.sh`), shellchecked by `make check` |
+| `scripts/` | Host-side glue scripts (`install-system-b.sh`, `vm-test.sh`), shellchecked by `make check` |
 | `docs/specs/` | The specs above |
 | `build/`, `layers/` | Yocto output and fetched layers (git-ignored) |
 
@@ -62,6 +62,7 @@ make check               # before every commit: fmt, clippy -D warnings, tests, 
 make ci                  # the same checks in the podman CI image, as GitHub Actions runs them
 make parse               # quick bitbake parse in kas-container
 SHEEN_DEV_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub make build   # phone image; takes an hour or more
+make vm-test             # boot the built image in QEMU (about a minute); run it before any phone session
 ```
 
 The build log is in `build/build.log` when the build runs in the background. Images land in
