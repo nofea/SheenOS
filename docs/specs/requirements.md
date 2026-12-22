@@ -29,7 +29,7 @@ IDs are stable. Never renumber them. Mark a dropped requirement *Withdrawn* inst
 |----|-------------|----------------------|-----------|
 | FR-10 | Dev images expose a USB network gadget (NCM) with the phone at `172.16.42.1/24`, and give the PC an address over DHCP. | Plugging the phone in creates a network interface on the PC, and `ping 172.16.42.1` answers. | M1 |
 | FR-11 | Dev images run SSH on the USB link, with key login only and the key baked in at build time. | `ssh root@172.16.42.1` works with the key, and password login is refused. | M1 |
-| FR-12 | Release images contain no remote shell (see [security.md](security.md#pending-decisions)). | The release image package list has no `sheen-dev-access`, `dropbear` or `sshd`. | M9 |
+| FR-12 | Release images contain no remote shell (see [security.md](security.md#pending-decisions)). | The release image package list has no `sheen-dev-access`, `dropbear` or `sshd`. The build fails if an image that isn't a developer image contains a developer package (`sheen-dev-only.bbclass`). | M9 |
 
 ### Display and shell
 

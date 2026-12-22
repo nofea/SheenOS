@@ -1,0 +1,18 @@
+[package]
+publish = false
+name = "sheen-test-app"
+description = "Wayland client that proves the GPU, the compositor and touch work; developer images only"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The app draws the way real apps do: Mesa's EGL on a Wayland window.
+glow = "0.18"
+khronos-egl = { version = "6", features = ["dynamic"] }
+wayland-client = "0.31"
+wayland-egl = "0.32"
+wayland-protocols = { version = "0.32", features = ["client"] }

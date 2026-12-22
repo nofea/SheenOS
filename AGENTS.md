@@ -42,7 +42,7 @@ booted). M2 (display, compositor, touch) is in progress, see roadmap.md. Install
 
 | Path | Contents |
 |------|----------|
-| `rust/` | Cargo workspace: `sheen-init` (PID 1), `sheen-service-spec` (library), `sheen-supervisor`, `sheen-compositor` |
+| `rust/` | Cargo workspace: `sheen-init` (PID 1), `sheen-service-spec` (library), `sheen-supervisor`, `sheen-compositor`, `sheen-test-app` (dev images only) |
 | `services/base/`, `services/dev/` | TOML service files for every image, and for dev images only. `make services-check` validates them |
 | `meta-sheenos/` | Yocto layer: machine `sargo`, distro `sheenos`, kernel, boot image class, images |
 | `kas/sargo.yml` | Upstream layers, pinned to commits |
@@ -85,6 +85,8 @@ The build log is in `build/build.log` when the build runs in the background. Ima
   bootloader appends Android's `root=`. The root partition is set there, not in the machine config.
 - **`make crates` also covers `sheen-compositor`.** Both recipes build from the one workspace and share the crate list;
   each builds only its own programs (`-p`), so a new program needs a recipe that names it.
+- **Developer-only packages** are listed in `sheen-dev-only.bbclass`. Any image without `SHEEN_DEV_IMAGE = "1"` that
+  contains one fails to build. Add new developer tools to that list.
 - **`make ci` checks the live checkout.** Don't edit code while it runs.
 - **The cargo class installs binaries to `/usr/bin`.** `sheen-core.bb` moves them to `/usr/sbin` and
   fails the build if `/sbin/init` would dangle. Check new binaries' paths in the image, not just the recipe.

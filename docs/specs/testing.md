@@ -183,8 +183,12 @@ unchanged. It doesn't replace the checks below, which need the installed image a
 | 16 | With the test app open: its user in `ps`. As that user, try to read `/dev/input/event*` and `/dev/dri/card*`, to connect to the launcher's socket, and to delete the Wayland socket. Then start the test app over SSH (command below) as `app`, as `nobody` and as root | The app has its own user, different from the compositor's, and every attempt is refused. The app started as `app` opens; as `nobody` it can't reach the socket, and as root the compositor refuses it | T11, T13, FR-05 |  |
 | 17 | In a RAM boot, rename the GPU firmware file and restart the display services | SSH stays up, and the log names the missing firmware | NFR-07 | The VM test covers a missing display, not missing firmware |
 
+**Test app against another compositor (2026-12-22, on the PC):** `sheen-test-app` ran at 60 fps on a headless Weston 16, with
+no protocol error. That was a one-off by hand, and shows that the app doesn't depend on our compositor's behaviour.
+The comparison found that our compositor didn't name the GPU, which would have left apps without it.
+
 **Starting a graphical program over SSH** (dev images). It has to run as the app user, because the compositor accepts no one
-else (decision 32). Not tried with a real program yet: it needs the compositor. `su` itself works (VM test).
+else (decision 32). `PROGRAM` is `sheen-test-app` or any other. In the VM test it starts this way; not yet tried on the phone.
 
 ```sh
 ssh root@172.16.42.1 "su -s /bin/sh app -c 'WAYLAND_DISPLAY=/run/services/compositor/wayland-0 PROGRAM'"

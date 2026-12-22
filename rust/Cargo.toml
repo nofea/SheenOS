@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["sheen-compositor", "sheen-init", "sheen-service-spec", "sheen-supervisor"]
+members = ["sheen-compositor", "sheen-init", "sheen-service-spec", "sheen-supervisor", "sheen-test-app"]
 
 [workspace.package]
 edition = "2021"

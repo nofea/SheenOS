@@ -267,6 +267,20 @@ test "$(stat -c '%a %U %G' /run/services/compositor)" = "2750 compositor app"
 VM
 }
 
+# There is nothing to connect to in the VM, but the app has to start as the app
+# user and get as far as saying so.
+test_app_starts() {
+    in_vm <<'VM'
+if su -s /bin/sh app -c 'WAYLAND_DISPLAY=/run/services/compositor/wayland-0 sheen-test-app' > /tmp/app 2>&1; then
+    echo "it ended with success"
+    exit 1
+fi
+
+cat /tmp/app
+grep -q '^sheen-test-app: .*[Ww]ayland compositor' /tmp/app
+VM
+}
+
 # Apps may use what a service shares with them, but not add, replace or delete it.
 # Anyone else stays out.
 runtime_dir_is_shared_safely() {
@@ -430,6 +444,7 @@ installed_vm() {
     check "M2 1" "devices are set up" within 60 devices_settled
     check "M2 1" "modules match the phone's hardware and load" modules_usable
     check "M2 17" "a missing display is reported and retried" within 20 missing_display_is_reported
+    check "M2 4" "the test app starts and misses the compositor" test_app_starts
     check 18 "boot-good marks the slot" within 60 boot_good_says 'exited: code 0'
     check 18 "only boot_b's flag changed" only_boot_b_marked
     check 13 "reboots with a clean filesystem" reboots

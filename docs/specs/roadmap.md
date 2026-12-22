@@ -129,9 +129,10 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   and the log names the cause (NFR-07). M2 check 17.
 - [ ] Wayland test app of our own in Rust, dev images only (owner, 2026-12-22; FR-20, FR-22, FR-12). It draws with the GPU,
   animates, shows where it is touched and logs the GL renderer. A touch changes the brightness of a large area, so
-  a 240 fps video shows the response (NFR-08). It has its own package, and a check proves that no image without the
-  developer tools can contain it. It follows the Wayland protocol strictly: neither it nor the compositor may be
-  adapted to a mistake of the other. M2 checks 4 and 9.
+  a 240 fps video shows the response (NFR-08). It has its own package, and the build fails
+  if an image without `SHEEN_DEV_IMAGE` contains it (`sheen-dev-only.bbclass`, tried on 2026-12-22). It follows the Wayland protocol strictly: neither it nor the compositor may be
+  adapted to a mistake of the other. **Written and in the image; not run on
+  the phone yet.** M2 checks 4 and 9.
 - [ ] Measure boot-to-home time and touch latency, and have the owner confirm or change both targets
   (NFR-02, NFR-08). M2 checks 12–13.
 - [ ] Touch controller recovery, only if it's needed: postmarketOS reloads the `rmi_i2c` driver after I2C errors on
