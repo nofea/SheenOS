@@ -75,12 +75,13 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   the M1 checks that need no phone hardware. Passes on rootfs `20261222145810`, fails on two deliberately broken copies
   (testing.md *VM test*).
 - [ ] Kernel serial console for the VM: `console=ttyAMA0` in `sheen.cfg`, before `console=tty0`, which stays last so
-  `/dev/console` doesn't change on the phone. Goes into the next image the phone needs. Verified by kernel output in
-  `make vm-test` and by M1 check 1 on the phone.
-- [ ] A directory and package for services that every image ships (eudev, compositor), separate from `services/dev`,
-  with `make services-check` validating both directories as one set, so an `after` can cross them (FR-07, FR-12).
-  Move `boot-good` there too, and add the compositor to the services it watches (decision 30).
-- [ ] eudev as a supervised service, plus a run-once service that runs `udevadm trigger` and `udevadm settle`; the
+  `/dev/console` doesn't change on the phone. Built and works in the VM; M1 check 1 still to do on the phone.
+- [x] A directory and package for services that every image ships (`services/base`, `sheen-services`), separate from
+  `services/dev`. `make services-check` validates `base` alone, because it must work without the dev services, and then
+  both as one set (FR-07, FR-12). `boot-good` stays in `dev` for now: it watches dhcpd and sshd, which only dev images
+  have. It moves with the compositor.
+- [ ] eudev as a supervised service, plus a run-once service that runs `udevadm trigger` and `udevadm settle`.
+  **Built and passes `make vm-test`; not tested on the phone yet.** The
   compositor starts after that one, because a running eudev doesn't mean the devices are ready. Add the needed
   kernel module packages to the image: display, GPU, touch, battery, charger, RTC, the display clocks
   (`SDM_DISPCC_845`) and `evdev` (built in on 6.11.3, a module on 7.x; without it there is no `/dev/input/event*`). The supervisor gives a service
@@ -98,7 +99,8 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 - [ ] Build setup for the compositor: host libraries in `devenv.nix`, and packaging that doesn't break
   `sheen-core.bb`, whose `rmdir ${bindir}` fails on a third binary (NFR-05).
 - [ ] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user
-  (FR-20, T9, T11). Host tests for logic, M2 checks 3–5.
+  (FR-20, T9, T11). Move `boot-good` to `services/base` and add the compositor to the services it watches (decision
+  30); dev images still have to watch sshd too. Host tests for logic, M2 checks 3–5.
 - [ ] Input: touch, gestures, power and volume keys (FR-21). Host tests for gesture and key logic, M2 checks 6–8.
 - [ ] Shell: app grid and launcher, status bar, volume level (FR-22, M2 part). Host tests for layout, app list and
   battery parsing, M2 checks 9–11.

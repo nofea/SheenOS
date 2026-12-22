@@ -33,13 +33,13 @@ minute. Run it before every phone session.
 
 | VM | M1 checks it runs |
 |----|-------------------|
-| Installed: rootfs on `system_b` | 4–8, 11, 12, 13, 18 (the partition table is compared before and after) |
+| Installed: rootfs on `system_b` | 4–8, 11, 12, 13, 18 (the partition table is compared before and after). Part of M2 check 1: eudev has set up the devices, and the module tables match the phone's GPU, panel and touchscreen |
 | Crash: the same, with processes killed | 4, 9, 10, 15, 16 |
 | RAM: rootfs as the ramdisk | 4, 17 |
 
 It can't run checks 1–3, 14 and 19: they need the screen, USB, the bootloader or fastboot. It doesn't test `boot.img`, the
-device tree or the phone's own `usb-gadget.sh` either. Until the kernel gets a serial console (roadmap.md, M2), a VM that
-doesn't boot shows only that SSH never answered.
+device tree or the phone's own `usb-gadget.sh` either. When a check fails, it also prints the end of each VM's kernel
+console.
 
 Run on 2026-12-22 with rootfs `20261222145810`: all 23 steps pass in 51 s. Two throwaway copies broken on purpose both fail
 it: one with password login allowed and sshd not restarted (checks 5, 9, 10, 15, 16, 18), one with a supervisor that

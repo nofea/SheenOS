@@ -13,4 +13,6 @@ IMAGE_INSTALL = " \
     sheen-boot-good \
     sheen-core \
     sheen-dev-access \
+    sheen-services \
+    ${MACHINE_EXTRA_RDEPENDS} \
 "

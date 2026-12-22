@@ -4,5 +4,5 @@
 VIRTUAL-RUNTIME_init_manager = "sheen-core"
 VIRTUAL-RUNTIME_initscripts = ""
 VIRTUAL-RUNTIME_login_manager = "busybox"
-# The kernel's devtmpfs creates the device nodes M1 needs; no udev or mdev.
+# Unused: eudev is a supervised service (decision 27), installed by sheen-services.
 VIRTUAL-RUNTIME_dev_manager = ""

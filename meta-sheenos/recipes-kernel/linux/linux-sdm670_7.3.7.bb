@@ -26,6 +26,10 @@ DEPENDS += "openssl-native"
 # modules many times larger. It has to happen before they are signed.
 EXTRA_OEMAKE += "INSTALL_MOD_STRIP=1"
 
+# Every module package pulls in this one, which would add the kernel image to the
+# rootfs. The phone boots it from boot_b.
+RRECOMMENDS:${KERNEL_PACKAGE_NAME}-base = ""
+
 KCONFIG_MODE = "alldefconfig"
 KMETA_AUDIT = "0"
 COMPATIBLE_MACHINE = "sargo"

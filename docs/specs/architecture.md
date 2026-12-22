@@ -94,7 +94,8 @@ flowchart TB
 | `sheen-service-spec` | `rust/sheen-service-spec` | Library: typed, validated TOML service definitions and dependency ordering |
 | `sheen-supervisor` | `rust/sheen-supervisor` | Takes a single-instance lock (`/run/sheen/supervisor.lock`), loads service files, kills what a crashed supervisor left in the services' cgroups, starts services in order, restarts by policy, cgroups, log capture, `--check` mode for the build host |
 | `boot-good` | `meta-sheenos/recipes-sheenos/sheen-boot-good`, `recipes-support/qbootctl` | Marks slot B as successfully booted after a good boot (decision 30) |
-| Service files | `services/` | One TOML file per service, validated by `make check` and installed to `/etc/sheen/services` |
+| Service files | `services/base`, `services/dev` | One TOML file per service, validated by `make check` and installed to `/etc/sheen/services`. `base` is for every image, `dev` for dev images only; a `base` service never depends on a `dev` one |
+| `udevd`, `devices` | `services/base`, `meta-sheenos/recipes-sheenos/sheen-services` | eudev, and the run-once service that waits until all devices are set up. Services that use a device start after `devices` (decision 27) |
 | Yocto layer | `meta-sheenos/` | Machine `sargo`, distro `sheenos`, kernel, boot image class, images, packaging of the Rust workspace |
 
 ### Service file format (stored format, versioned by the crate)

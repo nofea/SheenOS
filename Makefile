@@ -46,8 +46,10 @@ fmt-check:
 	cd $(RUST_DIR) && cargo fmt --all -- --check
 	taplo fmt --check
 
+# The services that every image ships must also work without the dev-only ones.
 services-check:
-	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/dev
+	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/base
+	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/base ../services/dev
 
 script-check:
 	shellcheck meta-sheenos/recipes-sheenos/*/files/*.sh ci/*.sh scripts/*.sh scripts/vm/*.sh

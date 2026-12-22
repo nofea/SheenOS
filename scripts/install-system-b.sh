@@ -31,7 +31,7 @@ if [ $((image_bytes % 512)) -ne 0 ]; then
     exit 1
 fi
 
-# Finds system_b by its GPT name; there is no udev, so no /dev/disk/by-partlabel.
+# Finds system_b by its GPT name in sysfs, which works even if udevd doesn't run.
 # Refuses anything but an unmounted partition on a SheenOS dev system.
 target=$(phone sh -s <<'EOF'
 set -eu

@@ -1,0 +1,5 @@
+# Loads kernel modules, creates device links and sets device permissions
+# (decision 27). Runs as root because it does all three.
+exec = ["/sbin/udevd"]
+user = "root"
+restart = "always"

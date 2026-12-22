@@ -43,7 +43,7 @@ booted). M2 (display, compositor, touch) is in progress, see roadmap.md. Install
 | Path | Contents |
 |------|----------|
 | `rust/` | Cargo workspace: `sheen-init` (PID 1), `sheen-service-spec` (library), `sheen-supervisor` |
-| `services/dev/` | TOML service files for dev images, validated by `make services-check` |
+| `services/base/`, `services/dev/` | TOML service files for every image, and for dev images only. `make services-check` validates them |
 | `meta-sheenos/` | Yocto layer: machine `sargo`, distro `sheenos`, kernel, boot image class, images |
 | `kas/sargo.yml` | Upstream layers, pinned to commits |
 | `ci/` | Podman CI image, built from the same devenv files |
@@ -93,6 +93,8 @@ The build log is in `build/build.log` when the build runs in the background. Ima
   `-boot.img`: it mounts `system_b`, so `boot-good` would vouch for a `boot_b` that never ran.
 - **The bootloader can't flash `system_a`/`system_b`** (retrofit dynamic partitions). Write them raw with
   `make install-b` from a RAM-booted phone, never through fastbootd.
+- **A driver built as a module isn't in the image by itself.** List it in `MACHINE_EXTRA_RDEPENDS` (`sargo.conf`);
+  eudev then loads it when its hardware is found.
 - **Kernel:** sdm670-mainline tag `sdm670-v7.3.7` plus the unmodified pmaports config for it (`files/defconfig`).
   Put every change in `files/sheen.cfg`, never in the defconfig. pmaports builds with clang, we build with GCC, so
   some options drop out: compare the resulting `.config` with the defconfig after a move.

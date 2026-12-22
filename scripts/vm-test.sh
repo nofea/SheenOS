@@ -1,6 +1,6 @@
 #!/bin/sh
 # Boots the built image in QEMU and runs the on-device checks that need no phone
-# hardware (decision 31; the numbers are the M1 checklist's in testing.md). A pass
+# hardware (decision 31; the numbers are from testing.md, M1 unless they say M2). A pass
 # doesn't replace the check on the phone. Needs the devenv profile "vm".
 # Usage: vm-test.sh DEPLOY_DIR
 #
@@ -134,15 +134,16 @@ check() {
     fi
 }
 
-# Tries a command once a second until it succeeds.
+# Tries a command once a second until it succeeds. Shows only the last try.
 # Arguments: seconds, command.
 within() {
     seconds=$1
     shift
     deadline=$(($(date +%s) + seconds))
 
-    while ! "$@"; do
+    while ! "$@" > "$WORK/$vm.try" 2>&1; do
         if [ "$(date +%s)" -ge "$deadline" ]; then
+            cat "$WORK/$vm.try"
             echo "not within $seconds s: $*"
             return 1
         fi
@@ -182,8 +183,8 @@ readlink /proc/1/exe | grep -x /usr/sbin/sheen-init
 VM
 }
 
-# One supervisor, and exactly one udhcpd and one dropbear started by it, each in
-# its service's cgroup. A dropbear that belongs to PID 1 is a leftover.
+# One supervisor, and exactly one of each daemon started by it, in its service's
+# cgroup. A daemon that belongs to PID 1 is a leftover.
 services_run() {
     in_vm <<'VM'
 supervisor=$(pidof sheen-supervisor)
@@ -197,7 +198,7 @@ started_by() {
     done
 }
 
-for service in dhcpd:udhcpd sshd:dropbear; do
+for service in udevd:udevd dhcpd:udhcpd sshd:dropbear; do
     pid=$(started_by "$supervisor" "${service#*:}")
     echo "$service: $pid"
     test "$(echo "$pid" | wc -w)" -eq 1
@@ -225,6 +226,25 @@ VM
 
 is_dev_image() {
     echo 'cat /etc/sheen/dev-image' | in_vm | grep -q 'DEVELOPER IMAGE'
+}
+
+devices_settled() {
+    in_vm <<'VM'
+grep ' devices: ' /run/sheen/log
+grep -q ' devices: exited: code 0$' /run/sheen/log
+VM
+}
+
+# The VM has none of the phone's devices, so this asks which driver the GPU, the
+# panel and the touchscreen would get, and loads one compressed, signed module.
+modules_usable() {
+    in_vm <<'VM'
+modprobe -R 'of:NgpuT(null)Cqcom,adreno' | grep -x msm
+modprobe -R 'of:NpanelT(null)Csamsung,s6e3fa7-ams559nk06' | grep -x panel_samsung_s6e3fa7
+modprobe -R 'of:NtouchT(null)Csyna,rmi4-i2c' | grep -x rmi_i2c
+modprobe evdev
+grep '^evdev ' /proc/modules
+VM
 }
 
 # Kills the SSH listener. The session that does it survives, as it's a child.
@@ -339,6 +359,8 @@ installed_vm() {
     check 8 "an SSH session is in sshd's cgroup" session_in_cgroup
     check 11 "the log has starts, exits and service output" log_is_complete
     check 12 "developer image marker" is_dev_image
+    check "M2 1" "devices are set up" within 60 devices_settled
+    check "M2 1" "modules match the phone's hardware and load" modules_usable
     check 18 "boot-good marks the slot" within 60 boot_good_says 'exited: code 0'
     check 18 "only boot_b's flag changed" only_boot_b_marked
     check 13 "reboots with a clean filesystem" reboots
