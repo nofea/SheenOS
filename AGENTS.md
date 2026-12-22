@@ -22,17 +22,19 @@ can't learn quickly from the code.
 
 ## Status
 
-M1 (boot to own init + USB SSH): first boot on the phone 2026-12-21, from RAM and from `boot_b` +
-`system_b`. testing.md M1 checks 1–13 pass. Install flow: `make boot-ram`, `make install-b`, then
+M1 (boot to own init + USB SSH): done 2026-12-22, all testing.md M1 checks pass on slot B. Next are the
+follow-ups listed under M1 in roadmap.md, then M2. Install flow: `make boot-ram`, `make install-b`, then
 `make flash-b` (decision 23).
 
 ## Phone safety (hard rules)
 
-- Slot A holds postmarketOS, the fallback (NFR-01). SheenOS goes only to `boot_b` and `system_b`.
+- SheenOS goes only to `boot_b` and `system_b`. Slot A holds stock Android that no longer boots: it is not a
+  fallback. Recovery is fastboot, a RAM boot and reinstalling slot B (NFR-01).
 - Never write the bootloader, `vbmeta_*`, `persist`, `modem_*` or EFS partitions, and never `fastboot oem lock`.
   Losing EFS or modem data can permanently break calls.
 - Flashing is the owner's call: give the commands, don't run `fastboot flash` unprompted.
-- Fastboot mode: power off, then hold **Power + Volume Down**. Plug straight into the PC, not through a hub (the link drops).
+- Fastboot mode: unplug the cable (USB power turns the phone back on), hold **Power + Volume Down** until fastboot
+  appears, then plug straight into the PC, not through a hub (the link drops).
 
 ## Layout
 
@@ -54,7 +56,7 @@ All tools come from devenv. Never install them on the host; add them to `devenv.
 ```sh
 devenv shell             # enter the toolchain (or prefix commands: devenv shell -- make check)
 make check               # before every commit: fmt, clippy -D warnings, tests, service files,
-                         # shellcheck, actionlint, cargo-deny, gitleaks
+                         # shellcheck, actionlint, source pins, cargo-deny, gitleaks
 make ci                  # the same checks in the podman CI image, as GitHub Actions runs them
 make parse               # quick bitbake parse in kas-container
 SHEEN_DEV_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub make build   # phone image; takes an hour or more
@@ -88,7 +90,7 @@ The build log is in `build/build.log` when the build runs in the background. Ima
 - **The bootloader can't flash `system_a`/`system_b`** (retrofit dynamic partitions). Write them raw with
   `make install-b` from a RAM-booted phone, never through fastbootd.
 - **Kernel:** sdm670-mainline tag `sdm670-v6.11.3` plus the pmaports config (`files/defconfig`). It is
-  out of support; moving to 7.x is the first follow-up after M1 boots.
+  out of support; moving to 7.x is the first follow-up after M1 exits.
 
 ## Code rules
 

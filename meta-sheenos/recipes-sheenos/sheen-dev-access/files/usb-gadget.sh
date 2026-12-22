@@ -8,17 +8,21 @@ UDC_DIR=/sys/class/udc
 
 mountpoint -q /sys/kernel/config || mount -t configfs -o nosuid,nodev,noexec configfs /sys/kernel/config
 
-if [ ! -d "$GADGET" ]; then
-    mkdir "$GADGET"
+mkdir -p "$GADGET"
+
+# A bound gadget is complete. An unbound one may be half configured, because a
+# new supervisor kills this script if the old one crashed while it ran, so
+# every step below can be repeated.
+if [ -z "$(cat "$GADGET/UDC")" ]; then
     # 0x18d1 is Google's vendor ID, already trusted by udev rules on most PCs.
     echo 0x18d1 > "$GADGET/idVendor"
     echo 0xd001 > "$GADGET/idProduct"
-    mkdir "$GADGET/strings/0x409"
+    mkdir -p "$GADGET/strings/0x409"
     echo "SheenOS" > "$GADGET/strings/0x409/manufacturer"
     echo "SheenOS dev (sargo)" > "$GADGET/strings/0x409/product"
-    mkdir "$GADGET/functions/ncm.usb0"
-    mkdir "$GADGET/configs/c.1"
-    ln -s "$GADGET/functions/ncm.usb0" "$GADGET/configs/c.1/"
+    mkdir -p "$GADGET/functions/ncm.usb0"
+    mkdir -p "$GADGET/configs/c.1"
+    [ -L "$GADGET/configs/c.1/ncm.usb0" ] || ln -s "$GADGET/functions/ncm.usb0" "$GADGET/configs/c.1/"
 fi
 
 # The phone has one USB device controller; take the first entry.

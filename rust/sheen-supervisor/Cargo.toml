@@ -6,6 +6,9 @@ edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 nix.workspace = true
 sheen-service-spec = { path = "../sheen-service-spec" }

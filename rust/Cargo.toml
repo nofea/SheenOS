@@ -13,6 +13,10 @@ nix = { version = "0.32", features = ["fs", "mount", "process", "reboot", "signa
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 
+# NFR-04: every `unsafe` block needs a `// SAFETY:` comment, enforced by `make lint`.
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
 [profile.release]
 # PID 1 and the supervisor must not unwind through FFI or leave half-torn state.
 panic = "abort"

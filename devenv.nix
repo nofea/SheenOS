@@ -16,6 +16,7 @@
     pkgs.shellcheck
     pkgs.taplo
     pkgs.actionlint
+    pkgs.yq-go # reads the kas files in scripts/check-pins.sh
     pkgs.gnumake
     pkgs.git
   ];

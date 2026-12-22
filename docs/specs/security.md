@@ -41,13 +41,13 @@ so treat them as unverified until someone checks them.
 |---|--------|----------|---------|--------|
 | T1 | Stolen phone: attacker reads user data | 1 | LUKS2 + argon2id data partition, passphrase at boot (FR-51); lock-screen PIN with rate limit (FR-52) | M6 |
 | T2 | Stolen phone: attacker boots a modified OS to capture the passphrase (evil maid) | 1 | Residual risk: an unlocked bootloader can't stop it. Mitigated only by the owner noticing the bootloader's orange-state warning | Pending acceptance (see below) |
-| T3 | Attacker on USB logs into a dev image | 2 | Key-only SSH (`dropbear -s -g`), no passwords, key never committed, dev image marked `/etc/sheen/dev-image`; release images have no SSH (FR-12) | M1 / M9 |
+| T3 | Attacker on USB logs into a dev image | 2 | Key-only SSH (`dropbear -s -g`), no passwords, key never committed, dev image marked `/etc/sheen/dev-image`; release images have no SSH (FR-12). Residual: the installer skips host-key checking because the RAM-boot host key changes every boot (decision 23); this assumes a direct USB cable to the phone | M1 / M9 |
 | T4 | Malformed SMS or network data exploits a parser | 3 | Own parsers are Rust with size limits; ModemManager runs as its own user, in its own cgroup, with sandboxing (Landlock, seccomp) | M3 |
 | T5 | Malicious Flatpak reads other apps' data or the system | 4 | bubblewrap sandbox, xdg-desktop-portal, D-Bus policy, data partition per-app dirs | M8 |
 | T6 | Malicious update installed | 5 | Signed A/B bundles, signature checked before the slot is written (FR-72), rollback (FR-71) | M9 |
 | T7 | Compromised or vulnerable dependency | 5 | Pinned sources (NFR-05), `cargo deny` advisories and licenses in CI, Yocto `SRC_URI` checksums, firmware pinned by commit | M1 (ongoing) |
 | T8 | Secret committed to the repo | 5 | `gitleaks` in CI; `.gitignore` excludes `*.key`, `*.pem`, `*.pub`; the dev key is copied into `build/` at build time | M1 |
-| T9 | A buggy service takes down the system | — | PID 1 is tiny and restarts the supervisor; services are in cgroups, run as their own users, with an empty environment | M1 |
+| T9 | A buggy service takes down the system | — | PID 1 is tiny and restarts the supervisor; services are in cgroups, run as their configured user, with an empty environment. Residual (owner, 2026-12-21): the three M1 dev services (usb-gadget, udhcpd, dropbear) run as root because they must (configfs writes; port 67 and a raw socket; switching to the logged-in user per SSH session), and they are dev-image only (FR-12). Every service from M2 on gets its own user unless its file states why it needs root | M1 |
 | T10 | Supervisor or init privilege mistakes | — | `setgroups(0)` before `setuid`, process group per service, no `unsafe` without a SAFETY comment, `panic = "abort"` in release | M1 |
 
 ## Secure-coding baseline
@@ -67,7 +67,7 @@ so treat them as unverified until someone checks them.
 
 ## Lifecycle
 
-- **Updates:** A/B with fallback (M9). Until then, flashing slot B with slot A as the fallback (NFR-01).
+- **Updates:** A/B with fallback (M9). Until then, slot B is reinstalled from fastboot with a known-good image (NFR-01, decision 24).
 - **Field debugging:** logs only (`/run/sheen/log`, pstore once the device tree has a `ramoops` node).
   Settings will export them (M9).
 - **Developer mode:** dev access lives in one package, `sheen-dev-access`, installed only by `sheenos-image-dev`.
@@ -76,12 +76,14 @@ so treat them as unverified until someone checks them.
 
 ## Accepted risks
 
-None accepted by name yet. The two below are proposed and wait for the owner's explicit acceptance.
+The owner accepted the kernel risk on 2026-12-21 and the recovery and supervisor risks on 2026-12-22. The bootloader risk is still proposed and waits for the owner's explicit acceptance.
 
 | Risk | Reason | Accepted by | Date | Revisit when |
 |------|--------|-------------|------|--------------|
 | Unlocked bootloader allows evil-maid attacks (T2) | Relocking the sargo bootloader with custom keys for a non-Android OS is not known to work. Decision 9 already assumes it stays unlocked | *pending* | — | A supported way to relock with custom keys appears |
-| 6.11.3 kernel is past upstream support | It is the version whose config is known to boot sargo | *pending* | — | Right after M1 boots: move to sdm670-mainline 7.x |
+| 6.11.3 kernel is past upstream support | It is the version whose config is known to boot sargo | Owner | 2026-12-21 | The 7.x follow-up right after M1 exits: move to sdm670-mainline 7.x |
+| No second system boots by itself, so a broken slot B leaves the phone unusable until it is recovered with a PC and a cable (decision 24) | Slot A's Android doesn't boot, the owner doesn't need postmarketOS, and recovery from fastboot is proven | Owner | 2026-12-22 | M9 adds the automatic A/B fallback (FR-71), or the phone becomes the daily driver earlier |
+| A second `sheen-supervisor` that root starts in the background can pass the start guard, kill the running services and compete with the real one, dropping SSH until a reboot | It takes root and a deliberate start by hand; normal boots, crashes and restarts are not affected. Reproduced in a container | Owner | 2026-12-22 | The next image (7.x kernel follow-up), which adds a single-instance lock (roadmap.md) |
 
 ## Pending decisions
 
