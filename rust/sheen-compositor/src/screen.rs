@@ -8,7 +8,7 @@ use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
-use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmSurface};
+use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmNode, DrmSurface, NodeType};
 use smithay::backend::egl::{EGLContext, EGLDisplay};
 use smithay::backend::renderer::element::surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement};
 use smithay::backend::renderer::element::Kind;
@@ -19,6 +19,7 @@ use smithay::reexports::drm::control::{connector, crtc, Device, Mode, ModeTypeFl
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::utils::DeviceFd;
+use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 
 use crate::clients::{Clients, Panel, SCALE};
 
@@ -110,11 +111,21 @@ impl Card {
     ///
     /// # Errors
     ///
-    /// If the panel accepts none of the formats that the GPU can draw.
+    /// If the GPU can't be offered to apps, or the panel accepts none of the formats that it can draw.
     pub fn into_screen(self, clients: &mut Clients, display: &DisplayHandle) -> Result<Screen, Box<dyn Error>> {
+        // Apps have to be told which device draws, or Mesa falls back to the CPU. They
+        // can't open the display device, so name the GPU's render node.
+        let gpu = DrmNode::from_file(&self.gbm)
+            .ok()
+            .and_then(|card| card.node_with_type(NodeType::Render))
+            .ok_or("the GPU has no render node")?
+            .map_err(|error| format!("can't find the GPU's render node: {error}"))?;
+        let offer = DmabufFeedbackBuilder::new(gpu.dev_id(), self.renderer.dmabuf_formats())
+            .build()
+            .map_err(|error| format!("can't describe the GPU's buffer formats: {error}"))?;
         clients
             .dmabuf
-            .create_global::<Clients>(display, self.renderer.dmabuf_formats());
+            .create_global_with_default_feedback::<Clients>(display, &offer);
 
         let flags = GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT;
         let render_formats = self.renderer.egl_context().dmabuf_render_formats().clone();

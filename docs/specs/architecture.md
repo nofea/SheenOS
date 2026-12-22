@@ -123,6 +123,7 @@ if that fails or the group doesn't exist. The service is not a member of the gro
 - Every window covers the whole panel, and the newest one is on top. Only that one is told to draw, so hidden apps use
   no GPU time.
 - One layout unit is 3 pixels: apps see a 360 x 740 screen and can draw all 1080 x 2220 pixels of it.
+- Apps are told which device draws (the GPU's render node). Mesa needs that, or apps draw with the CPU.
 - The GPU draws every frame, and only when something changed. Handing windows straight to the display hardware could
   save power; that is left for M9.
 - At most 32 connections are open at once, because running out of file descriptors would take the screen down (T11).
