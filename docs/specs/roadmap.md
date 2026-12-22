@@ -87,15 +87,18 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   (`SDM_DISPCC_845`) and `evdev` (built in on 6.11.3, a module on 7.x; without it there is no `/dev/input/event*`). The supervisor gives a service
   only its primary group, so the udev rules must fit that (FR-20, FR-21, decision 27). Update the "no udev" comments
   in `init-manager-sheen.inc` and `install-system-b.sh`. Verified by `make services-check` and M2 checks 1–2.
-- [ ] GPU firmware recipe, pinned by commit and checksum (FR-20, NFR-05, decision 26). The device tree loads
-  `qcom/sdm670/sargo/a615_zap.mbn`; the driver also loads `a630_sqe.fw` and `a630_gmu.bin`, from oe-core's
-  `linux-firmware-qcom-adreno-a630` (seen in 6.11.3, recheck on 7.x). Verified by bitbake's checksum check in
-  `make build` and M2 check 3.
-- [ ] Mesa with freedreno, EGL, GLES and GBM, and only the distro features they need (FR-20, decision 21). oe-core's
-  Mesa leaves freedreno off by default. M2 check 3.
+- [ ] GPU firmware recipe `firmware-google-sargo`, pinned by commit and checksum (FR-20, NFR-05, decision 26), plus
+  `a630_sqe.fw` and `a630_gmu.bin` from oe-core's `linux-firmware-qcom-adreno-a630` (the same names on 7.3.7).
+  **Built; not tested on the phone yet.** The device tree asks for `qcom/sdm670/sargo/a615_zap.mbn`. The kernel also loads
+  it in the split form that Google ships, so pmaports' extra join step isn't needed. Verified by bitbake's checksum check
+  in `make build` and M2 check 3.
+- [ ] Mesa with freedreno, EGL, GLES and GBM, and only the distro features they need, `opengl` and `wayland` (FR-20,
+  decision 21). **Built; not tested on the phone yet.** Before there is a compositor, `kmscube` (`bitbake kmscube`, copied
+  to the phone by hand, never in an image) shows whether the GPU works. M2 check 3.
 - [ ] RAM-boot image size: installing and recovery both depend on it (decisions 23, 24), and modules, Mesa and firmware
-  make it bigger. The bootloader's `max-download-size` is 256 MiB (`0x10000000`, read on 2026-12-22; the 7.3.7 image is
-  14 MB). As soon as Mesa is in the image, check a real RAM boot of it, then add a build-time size limit (NFR-01).
+  make it bigger. The bootloader's `max-download-size` is 256 MiB (`0x10000000`, read on 2026-12-22; with Mesa,
+  modules and firmware the image is 23 MB). Check a real RAM boot of this image, then add a build-time size limit
+  (NFR-01).
 - [ ] Build setup for the compositor: host libraries in `devenv.nix`, and packaging that doesn't break
   `sheen-core.bb`, whose `rmdir ${bindir}` fails on a third binary (NFR-05).
 - [ ] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user
