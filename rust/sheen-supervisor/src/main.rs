@@ -5,9 +5,9 @@
 //! dependency order, restarts them by policy, and logs their output to
 //! `/run/sheen/log`. `SIGTERM` stops every service and exits.
 //!
-//! `sheen-supervisor --check <dir>` validates a services directory and
-//! exits; `make check` runs it so a broken service file fails on the PC
-//! instead of at boot.
+//! `sheen-supervisor --check <dir>...` validates services directories, taken
+//! together as the one set that an image would start, and exits; `make check`
+//! runs it so a broken service file fails on the PC instead of at boot.
 
 mod cgroup;
 mod load;
@@ -63,7 +63,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     match args.as_slice() {
-        ["--check", dir] => check(Path::new(dir)),
+        ["--check", dirs @ ..] if !dirs.is_empty() => check(dirs),
         // Starting up kills every process in the services' cgroups, so a second
         // supervisor started by hand would take down SSH and everything else.
         [] if getppid() != INIT_PID => {
@@ -72,40 +72,45 @@ fn main() -> ExitCode {
         }
         [] => run(),
         _ => {
-            eprintln!("usage: sheen-supervisor --check <dir>");
+            eprintln!("usage: sheen-supervisor --check <dir>...");
             ExitCode::FAILURE
         }
     }
 }
 
-/// Validates a services directory, printing every problem found.
+/// Validates services directories as one set, printing every problem found.
 ///
 /// # Arguments
 ///
-/// * `dir` - Directory to check.
+/// * `dirs` - Directories to check together.
 ///
 /// # Returns
 ///
 /// Success if every file is valid and the set can be ordered.
-fn check(dir: &Path) -> ExitCode {
-    let loaded = match load::load_dir(dir) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            eprintln!("{}: {error}", dir.display());
-            return ExitCode::FAILURE;
-        }
-    };
+fn check(dirs: &[&str]) -> ExitCode {
+    let mut specs = Vec::new();
+    let mut problems = Vec::new();
 
-    for problem in &loaded.problems {
+    for dir in dirs {
+        match load::load_dir(Path::new(dir)) {
+            Ok(loaded) => {
+                specs.extend(loaded.specs);
+                problems.extend(loaded.problems);
+            }
+            Err(error) => problems.push(format!("{dir}: {error}")),
+        }
+    }
+
+    for problem in &problems {
         eprintln!("{problem}");
     }
 
-    if let Err(error) = start_order(&loaded.specs) {
+    if let Err(error) = start_order(&specs) {
         eprintln!("{error}");
         return ExitCode::FAILURE;
     }
 
-    if loaded.problems.is_empty() {
+    if problems.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

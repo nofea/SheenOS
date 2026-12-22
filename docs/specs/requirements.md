@@ -20,7 +20,7 @@ IDs are stable. Never renumber them. Mark a dropped requirement *Withdrawn* inst
 | FR-04 | The supervisor restarts services by policy (`never`, `on-failure`, `always`) with exponential back-off from 1 s up to 30 s. | Killing `dropbear` restarts it; a crash-looping service waits up to 30 s between restarts. | M1 |
 | FR-05 | Each service runs in its own cgroup as its configured user, with an empty environment except `PATH`. | `/sys/fs/cgroup/<service>/cgroup.procs` lists the service and every child it forks. | M1 |
 | FR-06 | Service output and lifecycle events go to `/run/sheen/log`, size-limited with rotation. | The log shows start/exit lines and service output, and it never grows past 2 × 1 MiB. | M1 |
-| FR-07 | `sheen-supervisor --check <dir>` validates service files on the build host. | `make check` fails on a malformed or cyclic service file. | M1 |
+| FR-07 | `sheen-supervisor --check <dir>...` validates service files on the build host. Several directories count as one set, so an `after` can cross them. | `make check` fails on a malformed or cyclic service file, and on a service that two directories define. | M1 |
 | FR-08 | Reboot and power-off are orderly: services get `SIGTERM` and a grace period before `SIGKILL`, then filesystems are synced and `/` is remounted read-only. | `reboot` over SSH reboots, `poweroff` powers off with the USB cable unplugged (M7 covers USB power, see [roadmap.md](roadmap.md)), and the next boot after each logs no ext4 journal recovery. | M1 |
 
 ### Developer access
