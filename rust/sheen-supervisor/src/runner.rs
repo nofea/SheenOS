@@ -4,6 +4,7 @@
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -13,8 +14,9 @@ use sheen_service_spec::{RestartPolicy, ServiceSpec, UserName};
 
 use crate::cgroup;
 use crate::logbook::Logbook;
+use crate::runtime_dir;
 
-/// `PATH` given to every service; the environment is otherwise empty.
+/// `PATH` given to every service. Only a runtime directory adds to it.
 const SERVICE_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
 
 /// Shortest wait before restarting a service.
@@ -315,12 +317,24 @@ fn back_off(delay: Duration, ran_for: Duration) -> (Duration, Duration) {
 ///
 /// # Errors
 ///
-/// Returns an I/O error if the user does not exist or the program cannot be
-/// started.
+/// Returns an I/O error if the user or group does not exist, the runtime
+/// directory cannot be made, or the program cannot be started.
 fn spawn(spec: &ServiceSpec, logbook: &Logbook) -> io::Result<Pid> {
     let name = spec.name.as_str();
     let user = resolve_user(&spec.user)?;
-    let mut command = service_command(spec, &user);
+    let runtime_dir = match &spec.runtime_dir_group {
+        Some(group) => {
+            let group = runtime_dir::resolve_group(group)?;
+            Some(runtime_dir::create(
+                Path::new(runtime_dir::BASE),
+                &spec.name,
+                &user,
+                &group,
+            )?)
+        }
+        None => None,
+    };
+    let mut command = service_command(spec, &user, runtime_dir.as_deref());
 
     // A missing cgroup only loses resource accounting and group kill, so the
     // service still starts; losing SSH over it would be worse.
@@ -363,18 +377,19 @@ fn resolve_user(name: &UserName) -> io::Result<User> {
 }
 
 /// Builds the command for a service: its argv run directly, as its user,
-/// with an empty environment except `PATH`, in `/`, in its own process
-/// group, and with stdout and stderr piped for the log.
+/// with an empty environment except `PATH` and the runtime directory, in `/`,
+/// in its own process group, and with stdout and stderr piped for the log.
 ///
 /// # Arguments
 ///
 /// * `spec` - The service to run.
 /// * `user` - The resolved account to run it as.
+/// * `runtime_dir` - The service's directory for sockets, if it has one.
 ///
 /// # Returns
 ///
 /// The command, ready to spawn.
-fn service_command(spec: &ServiceSpec, user: &User) -> Command {
+fn service_command(spec: &ServiceSpec, user: &User, runtime_dir: Option<&Path>) -> Command {
     // std calls setgroups(0) before setuid when uid is set, so the service
     // does not keep the supervisor's supplementary groups.
     let mut command = Command::new(&spec.exec[0]);
@@ -389,6 +404,10 @@ fn service_command(spec: &ServiceSpec, user: &User) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    if let Some(dir) = runtime_dir {
+        command.env("XDG_RUNTIME_DIR", dir);
+    }
 
     command
 }
@@ -638,11 +657,26 @@ mod tests {
         // Run as the test's own user, the one switch a non-root test may make.
         let me = User::from_uid(getuid()).unwrap().unwrap();
         let spec = service("env", &[&host_program("env")], &[], "never");
-        let mut child = service_command(&spec, &me).spawn().unwrap();
+        let mut child = service_command(&spec, &me, None).spawn().unwrap();
         let mut output = String::new();
         child.stdout.take().unwrap().read_to_string(&mut output).unwrap();
         child.wait().unwrap();
 
         assert_eq!(output, format!("PATH={SERVICE_PATH}\n"));
+    }
+
+    #[test]
+    fn fr05_environment_names_the_runtime_dir_if_there_is_one() {
+        let me = User::from_uid(getuid()).unwrap().unwrap();
+        let spec = service("env", &[&host_program("env")], &[], "never");
+        let dir = Path::new("/run/services/env");
+        let output = service_command(&spec, &me, Some(dir)).output().unwrap();
+        let mut lines: Vec<&str> = std::str::from_utf8(&output.stdout).unwrap().lines().collect();
+        lines.sort_unstable();
+
+        assert_eq!(
+            lines,
+            [&format!("PATH={SERVICE_PATH}"), "XDG_RUNTIME_DIR=/run/services/env"]
+        );
     }
 }

@@ -1,0 +1,6 @@
+# Only in vm-test.sh's copy of the rootfs: stands in for a service that shares a
+# socket with apps (FR-05). A plain file is enough to check who has access.
+exec = ["/bin/sh", "-c", "umask 007; echo hello > \"$XDG_RUNTIME_DIR/socket\"; exec sleep 86400"]
+user = "compositor"
+runtime_dir_group = "app"
+restart = "always"

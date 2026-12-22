@@ -14,6 +14,8 @@ RAMDISK=$DEPLOY/sheenos-image-dev-sargo.rootfs.cpio.gz
 KERNEL=$DEPLOY/Image.gz
 VM_GADGET=$(dirname "$0")/vm/usb-gadget.sh
 GADGET=usr/libexec/sheen/usb-gadget.sh
+VM_SERVICE=$(dirname "$0")/vm/runtime-dir.toml
+SERVICE=etc/sheen/services/vm-runtime-dir.toml
 
 # A boot takes about 7 s; this leaves room for a busy PC.
 BOOT_SECONDS=90
@@ -64,17 +66,23 @@ TABLE
     sfdisk --dump "$WORK/$1.img" > "$WORK/$1.table"
 }
 
-# Puts a copy of the rootfs, with the VM's network script, on a VM's system_b.
+# Writes a file into the VM's copy of the rootfs, replacing any old one.
+# Arguments: VM name, file on the PC, path in the rootfs.
+add_file() {
+    debugfs -w -R "rm /$3" "$WORK/$1.ext4" >/dev/null 2>&1
+    debugfs -w -R "write $2 /$3" "$WORK/$1.ext4" >/dev/null 2>&1
+
+    # debugfs exits with success even when a command fails.
+    debugfs -R "cat /$3" "$WORK/$1.ext4" 2>/dev/null | cmp - "$2"
+}
+
+# Puts a copy of the rootfs, with the VM's own files, on a VM's system_b.
 # Arguments: VM name.
 install_rootfs() {
     cp -L "$ROOTFS" "$WORK/$1.ext4"
     chmod u+w "$WORK/$1.ext4"
-    debugfs -w -R "rm /$GADGET" "$WORK/$1.ext4" >/dev/null 2>&1
-    debugfs -w -R "write $VM_GADGET /$GADGET" "$WORK/$1.ext4" >/dev/null 2>&1
-
-    # debugfs exits with success even when a command fails.
-    debugfs -R "cat /$GADGET" "$WORK/$1.ext4" 2>/dev/null | cmp - "$VM_GADGET"
-
+    add_file "$1" "$VM_GADGET" "$GADGET"
+    add_file "$1" "$VM_SERVICE" "$SERVICE"
     dd if="$WORK/$1.ext4" of="$WORK/$1.img" bs=$SECTOR seek=$SYSTEM_B_START conv=notrunc,sparse status=none
 }
 
@@ -247,6 +255,53 @@ grep '^evdev ' /proc/modules
 VM
 }
 
+# Apps may use what a service shares with them, but not add, replace or delete it.
+# Anyone else stays out.
+runtime_dir_is_shared_safely() {
+    in_vm <<'VM'
+dir=/run/services/vm-runtime-dir
+ls -ld /run/services "$dir" "$dir/socket"
+
+as() {
+    su -s /bin/sh "$1" -c "$2"
+}
+
+# "set -e" ignores a failure behind "!", so it has to be tested for.
+refused() {
+    if as "$1" "$2"; then
+        echo "$1 was allowed to: $2"
+        exit 1
+    fi
+}
+
+as app "id; grep hello $dir/socket && echo hello >> $dir/socket"
+refused app "rm -f $dir/socket"
+refused app "mv $dir/socket $dir/other"
+refused app "touch $dir/new"
+refused app "ln -s /tmp $dir/link"
+refused nobody "cat $dir/socket"
+refused nobody "ls $dir"
+test "$(ls "$dir")" = socket
+VM
+}
+
+leave_stale_file() {
+    echo 'touch /run/services/vm-runtime-dir/stale' | in_vm
+}
+
+# Succeeds if the service found its directory empty and made its file again.
+runtime_dir_is_fresh() {
+    echo 'ls /run/services/vm-runtime-dir' | in_vm | tee "$WORK/$vm.files"
+    test "$(cat "$WORK/$vm.files")" = socket
+}
+
+# Kills the service itself.
+runtime_dir_survives_a_crash() {
+    leave_stale_file || return 1
+    echo "kill -9 \$(sed -n 's/^.* vm-runtime-dir: started, pid //p' /run/sheen/log | tail -n 1)" | in_vm || return 1
+    within 10 runtime_dir_is_fresh
+}
+
 # Kills the SSH listener. The session that does it survives, as it's a child.
 kill_sshd() {
     in_vm <<'VM'
@@ -383,10 +438,14 @@ crash_vm() {
     check 4 "SSH with the key" within "$BOOT_SECONDS" answers
     test "$failures" -eq 0 || return 1
 
+    check FR-05 "a runtime directory is safe to share" runtime_dir_is_shared_safely
+    check FR-05 "a runtime directory is fresh after a crash" runtime_dir_survives_a_crash
     check 9 "kill dropbear" kill_sshd
     check 9 "dropbear is restarted" within 10 sshd_restarted
     check 10 "supervisor recovers from SIGTERM" supervisor_recovers TERM
+    check FR-05 "leave a stale file behind" leave_stale_file
     check 10 "supervisor recovers from SIGKILL" supervisor_recovers KILL
+    check FR-05 "a runtime directory is fresh after a supervisor crash" within 10 runtime_dir_is_fresh
     check 15 "no zombies" no_zombies
     check 16 "a second supervisor is refused" second_supervisor_refused
     test "$failures" -eq 0

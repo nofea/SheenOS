@@ -101,6 +101,8 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   above the limit (`SHEEN_BOOTIMG_MAX_SIZE`, NFR-01).
 - [ ] Build setup for the compositor: host libraries in `devenv.nix`, and packaging that doesn't break
   `sheen-core.bb`, whose `rmdir ${bindir}` fails on a third binary (NFR-05).
+- [x] Shared directory for the Wayland socket (decision 32, FR-05): the `runtime_dir_group` setting in the supervisor, and
+  the accounts `compositor` and `app`. Host tests `fr05_*` and `make vm-test`; with the real socket in M2 check 16.
 - [ ] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user
   (FR-20, T9, T11). A udev rule gives the display card and the input event nodes to the compositor's own group, because
   they are in two groups by default and a service gets only one. Move `boot-good` to `services/base` and
@@ -110,8 +112,8 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 - [ ] Shell: app grid and launcher, status bar, volume level (FR-22, M2 part). Host tests for layout, app list and
   battery parsing, M2 checks 9–11.
 - [ ] App launcher service: starts an app from the root-owned app list as the app user, on request from the compositor
-  only (FR-22, T11, T13, decision 29). Settle in its design: the app list's format and limits, the environment apps get,
-  who creates the Wayland socket's directory (`/run` is root-only and services get only `PATH`, FR-05), and how open
+  only (FR-22, T11, T13, decision 29). Settle in its design: the app list's format and limits, the environment apps get
+  (`WAYLAND_DISPLAY` is the socket's full path, decision 32), how it reports an app's process ID to the compositor, and how open
   apps end when the compositor or launcher dies. Host tests for request and list parsing, M2 checks 9, 14 and 16.
 - [ ] Clock (owner, 2026-12-22): a make command sets the phone's time from the PC over SSH; the time zone is a build
   setting. The kernel reads the phone's RTC at boot, but the RTC can't be set: the device tree gives the driver no

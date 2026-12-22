@@ -14,6 +14,7 @@ mod load;
 mod lock;
 mod logbook;
 mod runner;
+mod runtime_dir;
 
 use std::io::ErrorKind;
 use std::os::unix::process::ExitStatusExt;

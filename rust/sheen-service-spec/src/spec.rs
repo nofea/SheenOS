@@ -114,6 +114,43 @@ impl UserName {
     }
 }
 
+/// A validated name of a group that a service shares its runtime directory
+/// with. Follows the same rule as `UserName`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupName(String);
+
+impl GroupName {
+    /// Validates and wraps a group name.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - Candidate group name.
+    ///
+    /// # Returns
+    ///
+    /// The validated name.
+    ///
+    /// # Errors
+    ///
+    /// Returns `SpecError::InvalidGroup` if the name fails validation.
+    pub fn new(name: &str) -> Result<Self, SpecError> {
+        if is_valid_identifier(name) {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(SpecError::InvalidGroup(name.to_owned()))
+        }
+    }
+
+    /// Returns the name as a string slice.
+    ///
+    /// # Returns
+    ///
+    /// The validated group name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// What the supervisor does when a service's process exits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -136,6 +173,9 @@ pub struct ServiceSpec {
     /// Account the process runs as. Required, so privilege is always a
     /// visible decision in the service file.
     pub user: UserName,
+    /// Group that may reach the service's sockets. If set, the service gets a
+    /// directory for them; its path is never up to the service file.
+    pub runtime_dir_group: Option<GroupName>,
     /// Services that must be started before this one.
     pub after: Vec<ServiceName>,
     /// Behaviour when the process exits.
@@ -151,6 +191,8 @@ pub enum SpecError {
     InvalidName(String),
     /// The `user` value fails validation.
     InvalidUser(String),
+    /// The `runtime_dir_group` value fails validation.
+    InvalidGroup(String),
     /// `exec` is empty, too long, or its program is not an absolute path.
     InvalidExec(String),
     /// `after` lists too many services.
@@ -176,6 +218,7 @@ impl fmt::Display for SpecError {
             Self::Syntax(detail) => write!(f, "syntax error: {detail}"),
             Self::InvalidName(name) => write!(f, "invalid service name {name:?}"),
             Self::InvalidUser(name) => write!(f, "invalid user name {name:?}"),
+            Self::InvalidGroup(name) => write!(f, "invalid group name {name:?}"),
             Self::InvalidExec(reason) => write!(f, "invalid exec: {reason}"),
             Self::TooManyDependencies(count) => {
                 write!(f, "{count} dependencies listed, at most {MAX_AFTER} allowed")
@@ -192,6 +235,7 @@ impl std::error::Error for SpecError {}
 struct RawSpec {
     exec: Vec<String>,
     user: String,
+    runtime_dir_group: Option<String>,
     #[serde(default)]
     after: Vec<String>,
     restart: RestartPolicy,
@@ -230,6 +274,7 @@ pub fn parse_service(name: &str, text: &str) -> Result<ServiceSpec, SpecError> {
         name,
         exec: raw.exec,
         user: UserName::new(&raw.user)?,
+        runtime_dir_group: raw.runtime_dir_group.as_deref().map(GroupName::new).transpose()?,
         after,
         restart: raw.restart,
     })
@@ -267,7 +312,7 @@ fn validate_exec(exec: &[String]) -> Result<(), SpecError> {
     Ok(())
 }
 
-/// Checks the shared name rule for services and users.
+/// Checks the shared name rule for services, users and groups.
 ///
 /// # Arguments
 ///
@@ -353,6 +398,27 @@ mod tests {
         let text = "exec = [\"/bin/true\"]\nuser = \"root\"\nafter = [\"../x\"]\nrestart = \"never\"";
 
         assert!(matches!(parse_service("x", text), Err(SpecError::InvalidName(_))));
+    }
+
+    #[test]
+    fn runtime_dir_is_off_unless_a_group_is_named() {
+        let shared = format!("{SSHD}\nruntime_dir_group = \"app\"");
+        let group = parse_service("compositor", &shared).unwrap().runtime_dir_group;
+
+        assert_eq!(group, Some(GroupName::new("app").unwrap()));
+        assert_eq!(parse_service("sshd", SSHD).unwrap().runtime_dir_group, None);
+    }
+
+    #[test]
+    fn rejects_a_path_or_number_as_runtime_dir_group() {
+        for bad in ["/run/x", "../app", "0", ""] {
+            let text = format!("{SSHD}\nruntime_dir_group = {bad:?}");
+
+            assert!(
+                matches!(parse_service("x", &text), Err(SpecError::InvalidGroup(_))),
+                "{bad:?} should be rejected"
+            );
+        }
     }
 
     #[test]

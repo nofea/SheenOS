@@ -3,6 +3,8 @@ DESCRIPTION = "Service files from services/base and the scripts they start. Serv
 dev images only are in sheen-dev-access."
 LICENSE = "CLOSED"
 
+inherit useradd
+
 SRC_URI = "file://settle-devices.sh"
 S = "${UNPACKDIR}"
 
@@ -12,6 +14,16 @@ RDEPENDS:${PN} = "busybox eudev sheen-core"
 # edits trigger a rebuild.
 SHEEN_BASE_SERVICES = "${SHEEN_REPO_DIR}/services/base"
 do_install[file-checksums] += "${SHEEN_BASE_SERVICES}/*.toml:True"
+
+# The accounts that services and apps run as (decisions 27, 29 and 32). Apps must
+# never get the compositor's group: it owns the display and input devices. The IDs
+# are fixed because files on the phone will outlive an image.
+USERADD_PACKAGES = "${PN}"
+GROUPADD_PARAM:${PN} = "--system --gid 800 compositor; --system --gid 801 app"
+USERADD_PARAM:${PN} = " \
+    --system --uid 800 --gid compositor --no-create-home --home-dir / --shell /bin/false compositor; \
+    --system --uid 801 --gid app --no-create-home --home-dir / --shell /bin/false app \
+"
 
 do_install() {
     install -D -m 0755 ${S}/settle-devices.sh ${D}${libexecdir}/sheen/settle-devices.sh

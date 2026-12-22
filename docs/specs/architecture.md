@@ -49,6 +49,7 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 29 | App user and launching | Apps run as their own non-root user, separate from the compositor's. A small root service, the app launcher, does only this: the compositor asks it over a local socket to start an installed app by its ID, and it starts that app as the app user | A non-root compositor can't switch users, and apps sharing its user could read touch input and the screen. The supervisor stays unchanged in its role. The launcher accepts only IDs from the root-owned app list, never a command line, and only the compositor's user can reach its socket. Trade-off accepted by the owner: one more root process to maintain. Chosen by the owner 2026-12-22 |
 | 30 | Marking the slot good | Once per boot, the `boot-good` service sets slot B's "successful" flag with `qbootctl` 0.2.2, pinned to its commit. A good boot means: `/` is `system_b` (so never in a RAM boot), and the services named in the service file (now dhcpd and sshd) ran for 30 s without a restart. It can't tell a kernel from `boot_b` from the same image started with `fastboot boot`, so `-boot.img` must only be flashed, never RAM-booted. The tool is patched to look for partitions only in `/run/sheen/boot-slot`, where the script links just `boot_a` and `boot_b` | Without the flag the bootloader gives up on the slot after about three boots and stops in fastboot (seen 2026-12-22). postmarketOS uses qbootctl on sargo. The tool normally handles every `_b` entry, and has a bug that flips the "unbootable" flag on all of them if the slot is marked unbootable; the private directory keeps it to `boot_b`. Trade-off accepted by the owner: a small third-party C program that runs as root and writes the partition table. Chosen by the owner 2026-12-22; the definition of a good boot and the patch are delegated decisions |
 | 31 | VM test | `make vm-test` boots the built image in QEMU (`virt` machine, emulated ARM64) before it goes on the phone. It uses the phone's own kernel and a throwaway copy of the rootfs in which one file differs: a VM version of `usb-gadget.sh`, because the VM has a virtio network card and no USB. No display. It runs locally after `make build`, never in CI, and QEMU sits in its own devenv profile so the CI image stays small | It finds a broken init, supervisor, service or image in minutes, without a phone session. It can't show that the bootloader, the device tree or any phone hardware works, so a VM pass never ticks an on-device check. The VM gets only disk image files, never a disk of the PC, and its SSH port listens on `127.0.0.1` only. A display in the VM is decided after the compositor's design. Chosen by the owner 2026-12-22 |
+| 32 | Wayland socket | Apps connect to one shared socket, `/run/services/compositor/wayland-0`. A new service-file setting, `runtime_dir_group`, makes the supervisor create `/run/services/<service>` before every start: owned by the service's user, with the named group, mode `2750`, always empty. For the compositor the group is `app`, the app user's own; the socket has mode `0660` and gets that group from the directory. The service learns the path from `XDG_RUNTIME_DIR`. The compositor accepts only connections whose peer credentials show the app user | It's how desktops do it: every Wayland program works, and Flatpaks can use it in M8. Apps can connect without being in the compositor's group, which owns the display and input devices, and can't add, replace or delete the socket. Emptying the directory at every start removes a dead socket after a crash of the compositor or the supervisor. The path comes from the service's name, so a service file can't point anywhere else. Trade-offs accepted by the owner: anything running as the app user can connect, the compositor has to work out which app a connection belongs to, and the supervisor gets a new setting. Chosen by the owner 2026-12-22 over a private connection per app; the directory layout and modes are delegated decisions |
 
 ## Components
 
@@ -105,10 +106,27 @@ exec = ["/usr/sbin/dropbear", "-F", "-E", "-R", "-s", "-g", "-p", "172.16.42.1:2
 user = "root"                 # account to run as
 after = ["usb-gadget"]        # start once these are ready
 restart = "always"            # never | on-failure | always
+runtime_dir_group = "app"     # optional: make /run/services/<service> and let this group in
 ```
 The file name is the service name. Unknown keys are rejected. Limits: name ≤ 32 chars, ≤ 64 exec args,
 args ≤ 4 KiB, files ≤ 64 KiB. A `never` dependency counts as ready when it has exited successfully; any
 other dependency counts as ready while it is running.
+
+`runtime_dir_group` is for a service that shares a socket with another account (decision 32). It takes a group name,
+checked like `user`, never a path. The directory is emptied and made again before each start, and the service doesn't start
+if that fails or the group doesn't exist. The service is not a member of the group.
+
+### What the compositor knows about a client
+
+The kernel tells it the user, group and process ID of whoever connected (`SO_PEERCRED`). Only the app user is accepted;
+root is refused too, so programs started over SSH for a test must run as the app user (testing.md).
+The process ID matches the one the launcher reported if the app itself connected. What can't be known:
+- **Which app a child process belongs to.** An app may start another program that connects. It counts as unidentified.
+- **Whether the connection was passed on.** A process can hand its connection to another one of the same user.
+- **Whether the name is true.** The `app_id` and title that a client sends are only claims.
+
+All apps share one user, so they could interfere with each other anyway (decision 29). No security decision may
+depend on which app it is: every client gets the same protocols, and none of them is privileged (T11).
 
 ## Boot chain (milestone 1)
 

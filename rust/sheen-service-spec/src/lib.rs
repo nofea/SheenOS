@@ -14,4 +14,4 @@ mod order;
 mod spec;
 
 pub use order::{start_order, OrderError};
-pub use spec::{parse_service, RestartPolicy, ServiceName, ServiceSpec, SpecError, UserName};
+pub use spec::{parse_service, GroupName, RestartPolicy, ServiceName, ServiceSpec, SpecError, UserName};

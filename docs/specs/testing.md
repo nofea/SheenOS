@@ -6,7 +6,7 @@ Status: Approved 2026-12-07. Related: [requirements.md](requirements.md) · [roa
 
 | Layer | What | Where it runs | Command |
 |-------|------|---------------|---------|
-| 1. Unit tests | Pure logic: service-file parsing and limits, dependency ordering, when the runner starts a service (FR-03), restart policy and back-off (FR-04, `fr04_*`), killing what a previous supervisor left in a cgroup (FR-02, `fr02_*`, on fake cgroup files), the single-instance lock (FR-02, `fr02_*`), the exit status of `--check` (FR-07, `fr07_*`), when a boot counts as good (NFR-01, `scripts/mark-boot-good-test.sh`), user lookup and a service's environment (FR-05, `fr05_*`, which spawns `env` as the test's own user), log rotation, path builders. Written test-first for new logic | Host, CI | `make test` |
+| 1. Unit tests | Pure logic: service-file parsing and limits, dependency ordering, when the runner starts a service (FR-03), restart policy and back-off (FR-04, `fr04_*`), killing what a previous supervisor left in a cgroup (FR-02, `fr02_*`, on fake cgroup files), the single-instance lock (FR-02, `fr02_*`), the exit status of `--check` (FR-07, `fr07_*`), when a boot counts as good (NFR-01, `scripts/mark-boot-good-test.sh`), user lookup, a service's environment and its runtime directory (FR-05, `fr05_*`, which spawns `env` as the test's own user), log rotation, path builders. Written test-first for new logic | Host, CI | `make test` |
 | 2. Static checks | rustfmt, taplo, clippy `-D warnings` plus `undocumented_unsafe_blocks` (NFR-04, workspace `[lints]`), shellcheck, actionlint | Host, CI | `make fmt-check lint script-check` |
 | 3. Config validation | Every shipped service file parses, and the set can be ordered | Host, CI | `make services-check` |
 | 4. Supply chain | RustSec advisories, licenses, sources (`cargo deny`); secrets in history (`gitleaks`) | Host, CI | `make security` |
@@ -34,7 +34,7 @@ minute. Run it before every phone session.
 | VM | M1 checks it runs |
 |----|-------------------|
 | Installed: rootfs on `system_b` | 4–8, 11, 12, 13, 18 (the partition table is compared before and after). Part of M2 check 1: eudev has set up the devices, and the module tables match the phone's GPU, panel and touchscreen |
-| Crash: the same, with processes killed | 4, 9, 10, 15, 16 |
+| Crash: the same, with processes killed | 4, 9, 10, 15, 16. Also the runtime directory (FR-05), with a small test service: what the app user and another user may do in it, and that it's fresh after a crash of the service and of the supervisor |
 | RAM: rootfs as the ramdisk | 4, 17 |
 
 It can't run checks 1–3, 14 and 19: they need the screen, USB, the bootloader or fastboot. It doesn't test `boot.img`, the
@@ -180,8 +180,15 @@ unchanged. It doesn't replace the checks below, which need the installed image a
 | 13 | Film a tap in slow motion (240 fps), ten times | Median meets the confirmed target (now ≤ 50 ms) from contact to visible response | NFR-08 | |
 | 14 | `kill -9` the compositor | The home screen is back within 10 s, and `ps` shows no app left over from before | FR-02, FR-04 | |
 | 15 | M1 checks 4, 7 and 13 | Still pass | FR-08, FR-11 | |
-| 16 | With the test app open: its user in `ps`, then as that user try to read `/dev/input/event*` and `/dev/dri/card*`, and to connect to the launcher's socket | The app has its own user, different from the compositor's; every attempt is refused | T11, T13 |  |
+| 16 | With the test app open: its user in `ps`. As that user, try to read `/dev/input/event*` and `/dev/dri/card*`, to connect to the launcher's socket, and to delete the Wayland socket. Then start the test app over SSH (command below) as `app`, as `nobody` and as root | The app has its own user, different from the compositor's, and every attempt is refused. The app started as `app` opens; as `nobody` it can't reach the socket, and as root the compositor refuses it | T11, T13, FR-05 |  |
 | 17 | In a RAM boot, rename the GPU firmware file and restart the display services | SSH stays up, and the log names the missing firmware | NFR-07 |  |
+
+**Starting a graphical program over SSH** (dev images). It has to run as the app user, because the compositor accepts no one
+else (decision 32). Not tried with a real program yet: it needs the compositor. `su` itself works (VM test).
+
+```sh
+ssh root@172.16.42.1 "su -s /bin/sh app -c 'WAYLAND_DISPLAY=/run/services/compositor/wayland-0 PROGRAM'"
+```
 
 ### M3–M9
 

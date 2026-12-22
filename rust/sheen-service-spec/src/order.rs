@@ -154,6 +154,7 @@ mod tests {
             name: ServiceName::new(name).unwrap(),
             exec: vec!["/bin/true".to_owned()],
             user: UserName::new("root").unwrap(),
+            runtime_dir_group: None,
             after: after.iter().map(|dep| ServiceName::new(dep).unwrap()).collect(),
             restart: RestartPolicy::Never,
         }
