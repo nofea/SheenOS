@@ -1,5 +1,17 @@
 # cargo-deny policy, run by `make security`.
 
+# Only the platforms we build for are checked, because Cargo.lock also lists crates
+# that are used elsewhere, such as in web browsers. ADD EVERY NEW BUILD TARGET HERE,
+# or its crates go unchecked. Owner's decision, 2026-12-22 (docs/specs/architecture.md,
+# decision 34).
+[graph]
+targets = [
+  # The phone. Yocto calls it aarch64-oe-linux-gnu, but it selects the same crates.
+  "aarch64-unknown-linux-gnu",
+  # The PC and CI, and every build script and macro that runs during a build.
+  "x86_64-unknown-linux-gnu",
+]
+
 [advisories]
 # Fail on any RustSec advisory, including unmaintained and yanked crates.
 unmaintained = "all"

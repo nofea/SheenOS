@@ -90,7 +90,7 @@ IDs are stable. Never renumber them. Mark a dropped requirement *Withdrawn* inst
 | NFR-03 | Battery life in light daily use. | ≥ 1 day; ≤ 3 %/h with the screen off and suspended (assumption, revisit at M7). | M7 |
 | NFR-04 | Memory safety: all own code is Rust; `unsafe` only with a `// SAFETY:` comment. | `make check` passes; every `unsafe` block has a SAFETY comment. | All |
 | NFR-05 | Reproducible builds: every upstream source is pinned (layer commits, kernel commit, `Cargo.lock`, `devenv.lock`). | Two builds from the same commit give the same package versions. | All |
-| NFR-06 | Supply chain: dependency advisories, licenses and secrets are checked on every push. | CI runs `cargo deny` and `gitleaks`, and a finding fails the build. | All |
+| NFR-06 | Supply chain: dependency advisories, licenses and secrets are checked on every push. | CI runs `cargo deny` for every platform we build for (decision 34) and `gitleaks`, and a finding fails the build. | All |
 | NFR-07 | Diagnosability without a shell: the logs explain failures on release images. | `/run/sheen/log`, plus pstore once the device tree supports it, is exportable from settings (M9). | M1, M9 |
 | NFR-08 | Responsiveness: touch to visible response. | ≤ 50 ms at 60 Hz (assumption; measured on the phone in M2, and the owner confirms or changes it then). | M2 |
 | NFR-09 | Licensing: own code gets a license before any public release; dependencies must be permissive or LGPL/GPL compatible with it. | `cargo deny check licenses` passes. | Before first release |
