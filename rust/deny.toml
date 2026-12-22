@@ -4,10 +4,17 @@
 # Fail on any RustSec advisory, including unmaintained and yanked crates.
 unmaintained = "all"
 yanked = "deny"
+ignore = [
+  # REMOVE AT THE NEXT SMITHAY RELEASE, which no longer uses this crate. smithay
+  # 0.7.1 needs cgmath for the matrices that place images on the screen. It is
+  # unmaintained, with no known vulnerability. Accepted by the owner 2026-12-22
+  # (docs/specs/security.md, accepted risks).
+  "RUSTSEC-2026-0196",
+]
 
 [licenses]
 # Permissive licenses only, so SheenOS can pick its own license later.
-allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+allow = ["Apache-2.0", "ISC", "MIT", "Unicode-3.0"]
 confidence-threshold = 0.9
 
 [licenses.private]

@@ -99,8 +99,11 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   make it bigger. The bootloader's `max-download-size` is 256 MiB (`0x10000000`, read on 2026-12-22; with Mesa,
   modules and firmware the image is 23 MB). A RAM boot of this image worked on 2026-12-22, and the build now fails
   above the limit (`SHEEN_BOOTIMG_MAX_SIZE`, NFR-01).
-- [ ] Build setup for the compositor: host libraries in `devenv.nix`, and packaging that doesn't break
-  `sheen-core.bb`, whose `rmdir ${bindir}` fails on a third binary (NFR-05).
+- [x] Build setup for the compositor (NFR-05, decision 33): smithay 0.7.1, host libraries in `devenv.nix`, and a recipe
+  of its own. Builds with Rust 1.100.1 (`make check`, `make ci`) and Yocto's 1.94.1 (2026-12-22). `cargo deny` still
+  fails on another unmaintained crate and on another license, tried in throwaway copies.
+- [ ] At the next smithay release: update, and remove the `cgmath` exception from `rust/deny.toml` (owner, 2026-12-22;
+  decision 33). Doesn't block M2.
 - [x] Shared directory for the Wayland socket (decision 32, FR-05): the `runtime_dir_group` setting in the supervisor, and
   the accounts `compositor` and `app`. Host tests `fr05_*` and `make vm-test`; with the real socket in M2 check 16.
 - [ ] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user

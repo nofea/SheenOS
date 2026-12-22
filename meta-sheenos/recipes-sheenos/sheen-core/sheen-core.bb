@@ -8,6 +8,10 @@ inherit externalsrc cargo cargo-update-recipe-crates
 EXTERNALSRC = "${SHEEN_REPO_DIR}/rust"
 EXTERNALSRC_BUILD = "${B}"
 
+# Not the whole workspace: the compositor has its own recipe, so PID 1 never
+# waits for the graphics libraries.
+CARGO_BUILD_FLAGS += "-p sheen-init -p sheen-supervisor"
+
 # Crate sources, generated with: bitbake -c update_crates sheen-core
 # (do_compile has no network access, so every crate must be fetched up front.)
 require sheen-core-crates.inc

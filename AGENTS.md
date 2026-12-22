@@ -42,7 +42,7 @@ booted). M2 (display, compositor, touch) is in progress, see roadmap.md. Install
 
 | Path | Contents |
 |------|----------|
-| `rust/` | Cargo workspace: `sheen-init` (PID 1), `sheen-service-spec` (library), `sheen-supervisor` |
+| `rust/` | Cargo workspace: `sheen-init` (PID 1), `sheen-service-spec` (library), `sheen-supervisor`, `sheen-compositor` |
 | `services/base/`, `services/dev/` | TOML service files for every image, and for dev images only. `make services-check` validates them |
 | `meta-sheenos/` | Yocto layer: machine `sargo`, distro `sheenos`, kernel, boot image class, images |
 | `kas/sargo.yml` | Upstream layers, pinned to commits |
@@ -83,6 +83,9 @@ The build log is in `build/build.log` when the build runs in the background. Ima
   download, not a wrong checksum: never "fix" a `SRC_URI` checksum. The Yocto source mirror is tried first.
 - **The kernel command line is forced in `files/sheen.cfg`** (`CONFIG_CMDLINE_FORCE`), because the
   bootloader appends Android's `root=`. The root partition is set there, not in the machine config.
+- **`make crates` also covers `sheen-compositor`.** Both recipes build from the one workspace and share the crate list;
+  each builds only its own programs (`-p`), so a new program needs a recipe that names it.
+- **`make ci` checks the live checkout.** Don't edit code while it runs.
 - **The cargo class installs binaries to `/usr/bin`.** `sheen-core.bb` moves them to `/usr/sbin` and
   fails the build if `/sbin/init` would dangle. Check new binaries' paths in the image, not just the recipe.
 - **Root's home is `/home/root`** (oe-core default), so the dev SSH key is at `/home/root/.ssh/authorized_keys`.

@@ -1,0 +1,291 @@
+//! The Wayland side: who may connect, what they are offered, and their windows.
+//!
+//! Nothing here touches the GPU, so the tests run it with a real client on the PC.
+
+use std::io;
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::time::Duration;
+
+use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::backend::renderer::utils::on_commit_buffer_handler;
+use smithay::desktop::utils::send_frames_surface_tree;
+use smithay::input::{Seat, SeatHandler, SeatState};
+use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::reexports::wayland_server::backend::{ClientData, DisconnectReason};
+use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
+use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::wayland_server::{Client, DisplayHandle};
+use smithay::utils::{Logical, Physical, Serial, Size};
+use smithay::wayland::buffer::BufferHandler;
+use smithay::wayland::compositor::{CompositorClientState, CompositorHandler, CompositorState};
+use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
+use smithay::wayland::output::OutputHandler;
+use smithay::wayland::shell::xdg::{PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState};
+use smithay::wayland::shm::{ShmHandler, ShmState};
+use smithay::{delegate_compositor, delegate_dmabuf, delegate_output, delegate_shm, delegate_xdg_shell};
+
+use crate::frames::Frames;
+
+/// Panel pixels per layout unit. At 441 dpi this gives apps a 360 units wide
+/// screen, the usual width of a phone.
+pub const SCALE: i32 = 3;
+
+/// Connections allowed at the same time. Each one costs file descriptors, and
+/// running out of those would take the screen down (T11).
+const MAX_CLIENTS: usize = 32;
+
+/// The panel as the kernel describes it.
+#[derive(Debug, Clone, Copy)]
+pub struct Panel {
+    /// Resolution in pixels.
+    pub pixels: Size<i32, Physical>,
+    /// Size in millimetres.
+    pub millimetres: Size<i32, smithay::utils::Raw>,
+    /// Refresh rate in mHz.
+    pub refresh: i32,
+}
+
+/// Everything the compositor knows about its clients.
+pub struct Clients {
+    display: DisplayHandle,
+    compositor: CompositorState,
+    xdg_shell: XdgShellState,
+    shm: ShmState,
+    /// Buffer sharing with the GPU. The renderer decides which formats it offers.
+    pub dmabuf: DmabufState,
+    /// Buffers that apps offered and the renderer hasn't checked yet.
+    pub unchecked_buffers: Vec<(Dmabuf, ImportNotifier)>,
+    /// The panel, as clients see it.
+    pub output: Output,
+    /// When the next frame is due.
+    pub frames: Frames,
+    seats: SeatState<Self>,
+    app_uid: u32,
+    /// Every connection holds a copy, so the count shows how many are open.
+    connections: Arc<()>,
+}
+
+/// What the compositor stores with each connection.
+struct Connection {
+    compositor: CompositorClientState,
+    _counted: Arc<()>,
+}
+
+impl ClientData for Connection {}
+
+impl Clients {
+    /// Sets up the protocols that every client is offered. None is privileged (T11).
+    ///
+    /// # Arguments
+    ///
+    /// * `display` - The Wayland display to offer them on.
+    /// * `panel` - The panel to announce.
+    /// * `app_uid` - The only user whose programs may connect.
+    pub fn new(display: &DisplayHandle, panel: Panel, app_uid: u32) -> Self {
+        let properties = PhysicalProperties {
+            size: panel.millimetres,
+            subpixel: Subpixel::Unknown,
+            make: "Google".into(),
+            model: "Pixel 3a".into(),
+        };
+        let mode = Mode {
+            size: panel.pixels,
+            refresh: panel.refresh,
+        };
+        let output = Output::new("panel".into(), properties);
+        output.set_preferred(mode);
+        output.change_current_state(Some(mode), None, Some(Scale::Integer(SCALE)), Some((0, 0).into()));
+        output.create_global::<Self>(display);
+
+        let mut frames = Frames::default();
+        // The first frame replaces the kernel's text console.
+        frames.request();
+
+        Self {
+            display: display.clone(),
+            compositor: CompositorState::new::<Self>(display),
+            xdg_shell: XdgShellState::new::<Self>(display),
+            shm: ShmState::new::<Self>(display, []),
+            dmabuf: DmabufState::new(),
+            unchecked_buffers: Vec::new(),
+            output,
+            frames,
+            seats: SeatState::new(),
+            app_uid,
+            connections: Arc::new(()),
+        }
+    }
+
+    /// Takes a new connection if it comes from the app user, and closes it otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// * `stream` - The connection, straight from the socket.
+    ///
+    /// # Errors
+    ///
+    /// Says why the connection was closed. That's never a reason to stop.
+    pub fn connect(&mut self, stream: UnixStream) -> io::Result<()> {
+        if Arc::strong_count(&self.connections) > MAX_CLIENTS {
+            return Err(io::Error::other(format!("already {MAX_CLIENTS} connections")));
+        }
+
+        let connection = Connection {
+            compositor: CompositorClientState::default(),
+            _counted: self.connections.clone(),
+        };
+        let client = self.display.insert_client(stream, Arc::new(connection))?;
+        let peer = client.get_credentials(&self.display).map_err(io::Error::other)?;
+
+        // Nothing the client sent has been read yet, so it can't have done anything.
+        if peer.uid != self.app_uid {
+            let handle = self.display.backend_handle();
+            handle.kill_client(client.id(), DisconnectReason::ConnectionClosed);
+            return Err(io::Error::other(format!(
+                "process {} runs as user {}",
+                peer.pid, peer.uid
+            )));
+        }
+
+        Ok(())
+    }
+
+    /// Sends every waiting message to the clients.
+    ///
+    /// # Errors
+    ///
+    /// If the display itself failed, not if one client is gone.
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.display.flush_clients()
+    }
+
+    /// Finds the window to show: the newest one covers all others.
+    ///
+    /// # Returns
+    ///
+    /// The window's surface, or nothing when no app is open.
+    pub fn visible_window(&self) -> Option<&WlSurface> {
+        self.xdg_shell
+            .toplevel_surfaces()
+            .last()
+            .map(ToplevelSurface::wl_surface)
+    }
+
+    /// Records that a frame reached the panel and tells the visible app to draw its next one.
+    ///
+    /// # Arguments
+    ///
+    /// * `time` - When that happened, on a clock that only moves forward.
+    pub fn frame_shown(&mut self, time: Duration) {
+        self.frames.finished();
+
+        if let Some(surface) = self.visible_window() {
+            send_frames_surface_tree(surface, &self.output, time, None, |_, _| Some(self.output.clone()));
+        }
+    }
+
+    /// Computes how large a full-screen window is.
+    ///
+    /// # Returns
+    ///
+    /// The panel's size in layout units.
+    fn window_size(&self) -> Size<i32, Logical> {
+        let pixels = self.output.current_mode().map(|mode| mode.size).unwrap_or_default();
+        Size::from((pixels.w / SCALE, pixels.h / SCALE))
+    }
+}
+
+impl CompositorHandler for Clients {
+    fn compositor_state(&mut self) -> &mut CompositorState {
+        &mut self.compositor
+    }
+
+    fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        let connection = client.get_data::<Connection>();
+        &connection
+            .expect("connect() is the only way in and always stores one")
+            .compositor
+    }
+
+    fn commit(&mut self, surface: &WlSurface) {
+        on_commit_buffer_handler::<Self>(surface);
+        self.frames.request();
+    }
+}
+
+impl XdgShellHandler for Clients {
+    fn xdg_shell_state(&mut self) -> &mut XdgShellState {
+        &mut self.xdg_shell
+    }
+
+    fn new_toplevel(&mut self, window: ToplevelSurface) {
+        let size = self.window_size();
+        window.with_pending_state(|state| {
+            state.size = Some(size);
+            state.states.set(xdg_toplevel::State::Activated);
+            state.states.set(xdg_toplevel::State::Fullscreen);
+        });
+        window.send_configure();
+        self.output.enter(window.wl_surface());
+    }
+
+    fn toplevel_destroyed(&mut self, _window: ToplevelSurface) {
+        self.frames.request();
+    }
+
+    fn new_popup(&mut self, popup: PopupSurface, _positioner: PositionerState) {
+        // Not supported yet (no M2 app needs one). Closing it keeps the app from waiting for it.
+        popup.send_popup_done();
+    }
+
+    fn grab(&mut self, _popup: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+
+    fn reposition_request(&mut self, _popup: PopupSurface, _positioner: PositionerState, _token: u32) {}
+}
+
+/// Windows need this even though no input device is offered yet.
+impl SeatHandler for Clients {
+    type KeyboardFocus = WlSurface;
+    type PointerFocus = WlSurface;
+    type TouchFocus = WlSurface;
+
+    fn seat_state(&mut self) -> &mut SeatState<Self> {
+        &mut self.seats
+    }
+
+    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {}
+}
+
+impl DmabufHandler for Clients {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf
+    }
+
+    fn dmabuf_imported(&mut self, _global: &DmabufGlobal, buffer: Dmabuf, notifier: ImportNotifier) {
+        self.unchecked_buffers.push((buffer, notifier));
+    }
+}
+
+impl ShmHandler for Clients {
+    fn shm_state(&self) -> &ShmState {
+        &self.shm
+    }
+}
+
+impl BufferHandler for Clients {
+    fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
+}
+
+impl OutputHandler for Clients {}
+
+delegate_compositor!(Clients);
+delegate_dmabuf!(Clients);
+delegate_output!(Clients);
+delegate_shm!(Clients);
+delegate_xdg_shell!(Clients);
+
+#[cfg(test)]
+mod tests;

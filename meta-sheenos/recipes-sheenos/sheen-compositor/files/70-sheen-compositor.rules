@@ -1,0 +1,5 @@
+# The compositor alone gets the panel and the input devices. eudev's own rules give
+# them to two groups, and a service has only one. Apps draw through the GPU's render
+# node (renderD*), which shows nothing on the panel and stays open to them.
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", GROUP="compositor", MODE="0660"
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", GROUP="compositor", MODE="0660"

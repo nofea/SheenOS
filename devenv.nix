@@ -19,6 +19,10 @@
     pkgs.yq-go # reads the kas files in scripts/check-pins.sh
     pkgs.gnumake
     pkgs.git
+    # Libraries that sheen-compositor links against, for its checks on the PC.
+    pkgs.pkg-config
+    pkgs.libgbm
+    pkgs.libxkbcommon
   ];
 
   # `make vm-test` only (decision 31). A profile, because QEMU is large and the CI

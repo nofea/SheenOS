@@ -80,7 +80,7 @@ so treat them as unverified until someone checks them.
 
 ## Accepted risks
 
-The owner accepted the kernel risk on 2026-12-21 and the recovery, supervisor and partition table risks on 2026-12-22. The bootloader risk is still proposed and waits for the owner's explicit acceptance.
+The owner accepted the kernel risk on 2026-12-21 and the recovery, supervisor, partition table and `cgmath` risks on 2026-12-22. The bootloader risk is still proposed and waits for the owner's explicit acceptance.
 
 | Risk | Reason | Accepted by | Date | Revisit when |
 |------|--------|-------------|------|--------------|
@@ -89,6 +89,7 @@ The owner accepted the kernel risk on 2026-12-21 and the recovery, supervisor an
 | No second system boots by itself, so a broken slot B leaves the phone unusable until it is recovered with a PC and a cable (decision 24) | Slot A's Android doesn't boot, the owner doesn't need postmarketOS, and recovery from fastboot is proven | Owner | 2026-12-22 | M9 adds the automatic A/B fallback (FR-71), or the phone becomes the daily driver earlier |
 | A second `sheen-supervisor` that root starts in the background can pass the start guard, kill the running services and compete with the real one, dropping SSH until a reboot | It takes root and a deliberate start by hand; normal boots, crashes and restarts are not affected. Reproduced in a container | Owner | 2026-12-22 | **Closed 2026-12-22:** the single-instance lock passed M1 check 16 on the phone |
 | A small third-party C program (`qbootctl`) runs as root and writes `boot_b`'s flags in the partition table (T14, decision 30). It doesn't check the table's checksums before it writes, and it leaves the spare copy of the entries out of step (architecture.md *Open items*) | Without it the phone needs a PC after about three boots. A verified copy of the table is on the PC | Owner | 2026-12-22 | M9 chooses the update tool, which may bring its own slot handling |
+| The compositor depends on `cgmath`, an unmaintained maths crate (RUSTSEC-2026-0196, T7, decision 33). `cargo deny` ignores this one advisory; every other unmaintained crate still fails the check | smithay 0.7.1, the newest release, needs it. The advisory reports no vulnerability, and smithay's unreleased code no longer uses it | Owner | 2026-12-22 | The next smithay release: update, and remove the exception from `rust/deny.toml` |
 
 ## Pending decisions
 

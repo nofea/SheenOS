@@ -1,0 +1,29 @@
+[package]
+publish = false
+name = "sheen-compositor"
+description = "SheenOS Wayland compositor and shell"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nix.workspace = true
+# Decision 6. Default features are off: they add X11, Vulkan, a seat daemon
+# client and a windowed test backend, none of which the phone uses.
+smithay = { version = "0.7.1", default-features = false, features = [
+  "backend_drm",
+  "backend_gbm",
+  "desktop",
+  "renderer_gl",
+  "wayland_frontend",
+] }
+# smithay reports through it; already part of smithay's own dependencies.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# The tests talk to the compositor as a real Wayland client would.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
