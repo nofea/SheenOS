@@ -7,7 +7,7 @@ the one before it to boot.
 | Milestone | Status |
 |-----------|--------|
 | M1 Boot to own init + USB SSH | **Done 2026-12-22.** All 15 on-device checks pass on rootfs `20261222005817`; check 14 was changed by the owner (decision 24) |
-| M2 Display, compositor, touch | Not started |
+| M2 Display, compositor, touch | In progress |
 | M3 D-Bus, modem: SMS and data, Wi-Fi | Not started |
 | M4 Audio and voice calls | Not started |
 | M5 Core apps (GTK4) | Not started |
@@ -57,9 +57,9 @@ re-run on the phone before any display work):
   lock and M1 check 16. The kernel releases it when a supervisor dies, so crash recovery still works. Services
   must not inherit the lock's file descriptor.
   Both passed M1 checks 1–16 on the phone on 2026-12-22 (rootfs `20261222142327`).
-- [ ] Mark slot B as successfully booted after a good boot (NFR-01, decision 30, T14; owner, 2026-12-22). Blocks M2
-  display work. Host test `scripts/mark-boot-good-test.sh`, M1 checks 17–19:
-  passed 2026-12-22 except the final `getvar` read of check 19. Automatic fallback stays in M9 (FR-71).
+- [x] Mark slot B as successfully booted after a good boot (NFR-01, decision 30, T14; owner, 2026-12-22). Blocked M2
+  display work. Host test `scripts/mark-boot-good-test.sh`, M1 checks 17–19
+  passed 2026-12-22. Automatic fallback stays in M9 (FR-71).
 - [ ] Add a `ramoops` DT node if boot debugging needs it (optional; doesn't block M2).
 
 ## M2: Display, compositor, touch

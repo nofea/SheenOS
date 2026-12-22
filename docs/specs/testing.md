@@ -99,7 +99,7 @@ The pin check (layer 4b) is the lasting guard.
 | 16 | From an SSH shell: `(sh -c 'sleep 1; exec sheen-supervisor' &); sleep 3` (the wait makes it a real orphan, so its parent is PID 1), then `ps` and `tail /run/sheen/log` | The second supervisor says another one is running and exits; SSH stays up, the service PIDs don't change, and nothing is added to the log by it | FR-02 | Pass 2026-12-22 |
 | 17 | In a RAM boot, a minute after it starts: `grep boot-good /run/sheen/log` | "not running from system_b", and no slot is marked | NFR-01 | Pass 2026-12-22 |
 | 18 | On slot B, a minute after `make flash-b` boots it: `grep boot-good /run/sheen/log` and `cmp` the partition table with the copy on the PC (commands below) | "Marked boot successful"; only `boot_b`'s flag byte and the checksums differ | NFR-01, T14 | Pass 2026-12-22 (byte 2743 went from `0x17` to `0x57`; nothing but the checksums changed besides it) |
-| 19 | Reboot at least five times, waiting for SSH each time; then `fastboot getvar all` | It never stops in fastboot; `slot-successful:b yes`, `slot-unbootable:b no` | NFR-01 | Reboots pass 2026-12-22: five in a row, 18–19 s each, and the table didn't change again. **Still to do:** the `getvar` read, at the next fastboot session |
+| 19 | Reboot at least five times, waiting for SSH each time; then `fastboot getvar all` | It never stops in fastboot; `slot-successful:b yes`, `slot-unbootable:b no` | NFR-01 | Pass 2026-12-22 (five reboots in a row, 18–19 s each; the table didn't change again; retry count still 2) |
 
 **Reading the table for check 18** (read-only; `mmcblk0` has 122142720 sectors):
 

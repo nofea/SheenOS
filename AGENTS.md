@@ -22,8 +22,8 @@ can't learn quickly from the code.
 
 ## Status
 
-M1 (boot to own init + USB SSH): done 2026-12-22, and kernel 7.3.7 passes the same checks. One follow-up under M1 in
-roadmap.md still blocks M2: marking slot B as booted (decision 30). Install flow: `make boot-ram`, `make install-b`, then
+M1 (boot to own init + USB SSH): done 2026-12-22, including its follow-ups (kernel 7.3.7, supervisor lock, marking slot B as
+booted). M2 (display, compositor, touch) is in progress, see roadmap.md. Install flow: `make boot-ram`, `make install-b`, then
 `make flash-b` (decision 23).
 
 ## Phone safety (hard rules)
