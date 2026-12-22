@@ -42,13 +42,13 @@ the one before it to boot.
 
 **Follow-ups right after exit** (owner, 2026-12-22: done first, as the opening step of the M2 run, with the M1 checklist
 re-run on the phone before any display work):
-- [ ] Move the kernel to sdm670-mainline 7.x (security.md; tag `sdm670-v7.3.7`, the newest non-beta tag on
+- [x] Move the kernel to sdm670-mainline 7.x (security.md; tag `sdm670-v7.3.7`, the newest non-beta tag on
   2026-12-22) and pin the pmaports config for that version (decision 28). Check that the `sheen.cfg` options and the
   display, touch, battery, charger and RTC drivers survive. Update the "Linux 6.11" diagram label, the open item in
   architecture.md and the accepted risk in security.md. In the same change,
   correct the comment in `sheen.cfg` that says slot A keeps postmarketOS; editing it alone would only force a
   kernel rebuild.
-- [ ] In the same image, close the gap in the supervisor's start guard (FR-02, accepted risk in security.md).
+- [x] In the same image, close the gap in the supervisor's start guard (FR-02, accepted risk in security.md).
   The guard only checks that the parent is PID 1, which is also true for an orphan: a supervisor that root starts
   in the background, and whose shell has exited, passes it, kills the running services and competes with the
   real one. Fix: a single-instance lock, an exclusive `flock` on a file under `/run/sheen`, taken before the
@@ -56,6 +56,7 @@ re-run on the phone before any display work):
   If the lock is held, the second supervisor prints why and exits with failure. Verified by a host test for a held
   lock and M1 check 16. The kernel releases it when a supervisor dies, so crash recovery still works. Services
   must not inherit the lock's file descriptor.
+  Both passed M1 checks 1–16 on the phone on 2026-12-22 (rootfs `20261222142327`).
 - [ ] Add a `ramoops` DT node if boot debugging needs it (optional; doesn't block M2).
 
 ## M2: Display, compositor, touch
@@ -82,8 +83,8 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 - [ ] Mesa with freedreno, EGL, GLES and GBM, and only the distro features they need (FR-20, decision 21). oe-core's
   Mesa leaves freedreno off by default. M2 check 3.
 - [ ] RAM-boot image size: installing and recovery both depend on it (decisions 23, 24), and modules, Mesa and firmware
-  make it bigger. As soon as Mesa is in the image, check `fastboot getvar max-download-size` and a real RAM boot,
-  then add a build-time size limit (NFR-01).
+  make it bigger. The bootloader's `max-download-size` is 256 MiB (`0x10000000`, read on 2026-12-22; the 7.3.7 image is
+  14 MB). As soon as Mesa is in the image, check a real RAM boot of it, then add a build-time size limit (NFR-01).
 - [ ] Build setup for the compositor: host libraries in `devenv.nix`, and packaging that doesn't break
   `sheen-core.bb`, whose `rmdir ${bindir}` fails on a third binary (NFR-05).
 - [ ] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user

@@ -183,9 +183,8 @@ make flash-b  ──► fastboot flash boot_b, set_active b
 - **`poweroff` on USB power.** With the cable plugged in, the phone shuts down cleanly but is running SheenOS
   again about 15 s later. Probable cause, not proven: USB power wakes it. `androidboot.bootreason` is `reboot`
   either way, so it can't tell the cases apart. Accepted for M1 by the owner (2026-12-22); M7 fixes it.
-- **Slot B is never marked successful.** `fastboot` reports `slot-successful: no`, since SheenOS never reports
-  a good boot. `androidboot.slot_retry_count` read 2, then 1 on later boots, and fastboot later reported 2.
-  Not confirmed as a problem. If slot B ever stops being chosen, try `fastboot set_active b`. M9 (FR-71)
-  investigates.
+- **Slot B is never marked successful.** Confirmed as a problem on 2026-12-22: after `make flash-b`, a reboot and a
+  power-off, the next power-on stopped in fastboot with `slot-retry-count:b 0`, `slot-unbootable:b yes` and
+  `slot-successful:b no`. So about three boots, on any kernel. `fastboot set_active b` resets the counter.
 - **License** not chosen yet. Recipes say `CLOSED` and crates are `publish = false` (NFR-09).
 - **Firmware** (`firmware-google-sargo`, sources pinned in pmaports) is packaged at M3, except the GPU files (M2, decision 26).
