@@ -1,0 +1,7 @@
+# Draws the screen and shows the apps. Starts once the display device and the
+# GPU's module are there. Apps, which run as another user, get only its socket.
+exec = ["/usr/bin/sheen-compositor"]
+user = "compositor"
+after = ["devices"]
+restart = "always"
+runtime_dir_group = "app"

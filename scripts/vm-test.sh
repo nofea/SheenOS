@@ -255,6 +255,18 @@ grep '^evdev ' /proc/modules
 VM
 }
 
+# The VM has no display. The compositor has to say so and be tried again, without
+# leaving a socket or taking anything else down.
+missing_display_is_reported() {
+    in_vm <<'VM'
+grep ' compositor: ' /run/sheen/log
+grep -q ' compositor: sheen-compositor: can.t open /dev/dri/card0: No such file' /run/sheen/log
+test "$(grep -c ' compositor: started, pid ' /run/sheen/log)" -ge 2
+test -z "$(ls /run/services/compositor)"
+test "$(stat -c '%a %U %G' /run/services/compositor)" = "2750 compositor app"
+VM
+}
+
 # Apps may use what a service shares with them, but not add, replace or delete it.
 # Anyone else stays out.
 runtime_dir_is_shared_safely() {
@@ -342,11 +354,12 @@ no_zombies() {
 VM
 }
 
+# The compositor keeps restarting in the VM, so its starts don't count.
 # The inner shell's parent exits first, so PID 1 is the second supervisor's parent.
 second_supervisor_refused() {
     in_vm <<'VM'
 state() {
-    grep -E ' supervisor: |started, pid ' /run/sheen/log
+    grep -E ' supervisor: |started, pid ' /run/sheen/log | grep -v ' compositor: '
 }
 
 before=$(state)
@@ -416,6 +429,7 @@ installed_vm() {
     check 12 "developer image marker" is_dev_image
     check "M2 1" "devices are set up" within 60 devices_settled
     check "M2 1" "modules match the phone's hardware and load" modules_usable
+    check "M2 17" "a missing display is reported and retried" within 20 missing_display_is_reported
     check 18 "boot-good marks the slot" within 60 boot_good_says 'exited: code 0'
     check 18 "only boot_b's flag changed" only_boot_b_marked
     check 13 "reboots with a clean filesystem" reboots

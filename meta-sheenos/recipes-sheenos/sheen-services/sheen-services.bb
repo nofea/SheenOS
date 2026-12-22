@@ -8,7 +8,7 @@ inherit useradd
 SRC_URI = "file://settle-devices.sh"
 S = "${UNPACKDIR}"
 
-RDEPENDS:${PN} = "busybox eudev sheen-core"
+RDEPENDS:${PN} = "busybox eudev sheen-compositor sheen-core"
 
 # Service files live at the repo root, shared with `make check`; track them so
 # edits trigger a rebuild.

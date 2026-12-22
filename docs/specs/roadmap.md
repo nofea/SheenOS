@@ -107,7 +107,8 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 - [x] Shared directory for the Wayland socket (decision 32, FR-05): the `runtime_dir_group` setting in the supervisor, and
   the accounts `compositor` and `app`. Host tests `fr05_*` and `make vm-test`; with the real socket in M2 check 16.
 - [ ] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user
-  (FR-20, T9, T11). A udev rule gives the display card and the input event nodes to the compositor's own group, because
+  (FR-20, T9, T11). **Written, and its Wayland side passes host tests (2026-12-22); not run on the phone yet.** In the
+  VM, which has no display, it names the cause and is retried. Still open: `boot-good`, once it runs on the phone. A udev rule gives the display card and the input event nodes to the compositor's own group, because
   they are in two groups by default and a service gets only one. Move `boot-good` to `services/base` and
   add the compositor to the services it watches (decision
   30); dev images still have to watch sshd too. Host tests for logic, M2 checks 3–5.

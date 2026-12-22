@@ -117,6 +117,17 @@ other dependency counts as ready while it is running.
 checked like `user`, never a path. The directory is emptied and made again before each start, and the service doesn't start
 if that fails or the group doesn't exist. The service is not a member of the group.
 
+### How the compositor shows apps
+
+- Every window covers the whole panel, and the newest one is on top. Only that one is told to draw, so hidden apps use
+  no GPU time.
+- One layout unit is 3 pixels: apps see a 360 x 740 screen and can draw all 1080 x 2220 pixels of it.
+- The GPU draws every frame, and only when something changed. Handing windows straight to the display hardware could
+  save power; that is left for M9.
+- At most 32 connections are open at once, because running out of file descriptors would take the screen down (T11).
+- Popups are closed at once for now. Apps with menus need them in M5.
+- If the display fails, the compositor ends with a message and the supervisor starts it again.
+
 ### What the compositor knows about a client
 
 The kernel tells it the user, group and process ID of whoever connected (`SO_PEERCRED`). Only the app user is accepted;

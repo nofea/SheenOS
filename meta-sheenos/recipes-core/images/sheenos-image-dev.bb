@@ -9,9 +9,6 @@ IMAGE_INSTALL = " \
     base-files \
     base-passwd \
     busybox \
-    libegl-mesa \
-    libgbm \
-    libgles2-mesa \
     netbase \
     sheen-boot-good \
     sheen-core \

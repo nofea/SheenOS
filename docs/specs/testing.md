@@ -181,7 +181,7 @@ unchanged. It doesn't replace the checks below, which need the installed image a
 | 14 | `kill -9` the compositor | The home screen is back within 10 s, and `ps` shows no app left over from before | FR-02, FR-04 | |
 | 15 | M1 checks 4, 7 and 13 | Still pass | FR-08, FR-11 | |
 | 16 | With the test app open: its user in `ps`. As that user, try to read `/dev/input/event*` and `/dev/dri/card*`, to connect to the launcher's socket, and to delete the Wayland socket. Then start the test app over SSH (command below) as `app`, as `nobody` and as root | The app has its own user, different from the compositor's, and every attempt is refused. The app started as `app` opens; as `nobody` it can't reach the socket, and as root the compositor refuses it | T11, T13, FR-05 |  |
-| 17 | In a RAM boot, rename the GPU firmware file and restart the display services | SSH stays up, and the log names the missing firmware | NFR-07 |  |
+| 17 | In a RAM boot, rename the GPU firmware file and restart the display services | SSH stays up, and the log names the missing firmware | NFR-07 | The VM test covers a missing display, not missing firmware |
 
 **Starting a graphical program over SSH** (dev images). It has to run as the app user, because the compositor accepts no one
 else (decision 32). Not tried with a real program yet: it needs the compositor. `su` itself works (VM test).
