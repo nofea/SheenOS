@@ -1,10 +1,9 @@
 //! Service lifecycle: start when dependencies are met, restart by policy,
 //! stop on shutdown.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -12,10 +11,8 @@ use nix::sys::signal::{kill, Signal};
 use nix::unistd::{Pid, User};
 use sheen_service_spec::{RestartPolicy, ServiceSpec, UserName};
 
+use crate::cgroup;
 use crate::logbook::Logbook;
-
-/// Root of the cgroup v2 hierarchy; each service gets a child directory.
-const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
 /// `PATH` given to every service; the environment is otherwise empty.
 const SERVICE_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
@@ -28,6 +25,11 @@ const MAX_RESTART_DELAY: Duration = Duration::from_secs(30);
 
 /// A service that ran this long counts as healthy, resetting its back-off.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
+
+/// Longest wait at start-up for a crashed supervisor's processes to die.
+/// `SIGKILL` normally takes milliseconds; a process stuck in the kernel must
+/// not keep every service, SSH included, from starting.
+const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
 
 /// Where a service is in its lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +84,42 @@ impl Runner {
             .collect();
 
         Self { services, logbook }
+    }
+
+    /// Kills every process still in a service's cgroup, and waits for them to
+    /// be gone so that ports and other resources they held are free.
+    ///
+    /// Call once, before the first `start_ready`. Anything found then was left
+    /// by a previous supervisor: its services if it crashed, or open SSH
+    /// sessions, which are outside dropbear's process group. Doing this on
+    /// every service restart would drop those sessions whenever dropbear dies.
+    pub fn kill_leftovers(&self) {
+        let mut killed = Vec::new();
+
+        for service in &self.services {
+            let name = service.spec.name.as_str();
+            let dir = cgroup::service_dir(name);
+
+            match cgroup::kill_all(&dir) {
+                Ok(true) => {
+                    self.logbook
+                        .line(name, "killing processes left by the previous supervisor");
+                    killed.push((name, dir));
+                }
+                Ok(false) => {}
+                Err(error) => self.logbook.line(name, &format!("cannot kill leftovers: {error}")),
+            }
+        }
+
+        // One deadline for all of them, since they are dying in parallel.
+        let deadline = Instant::now() + LEFTOVER_GRACE;
+
+        for (name, dir) in killed {
+            if !cgroup::wait_until_empty(&dir, deadline) {
+                self.logbook
+                    .line(name, "leftover processes are still running; starting anyway");
+            }
+        }
     }
 
     /// Starts every service whose dependencies are met and every service
@@ -286,7 +324,7 @@ fn spawn(spec: &ServiceSpec, logbook: &Logbook) -> io::Result<Pid> {
 
     // A missing cgroup only loses resource accounting and group kill, so the
     // service still starts; losing SSH over it would be worse.
-    match open_cgroup_procs(name) {
+    match cgroup::open_procs(&cgroup::service_dir(name)) {
         Ok(procs) => join_cgroup_before_exec(&mut command, procs),
         Err(error) => logbook.line(name, &format!("cgroup setup failed: {error}")),
     }
@@ -376,44 +414,6 @@ fn join_cgroup_before_exec(command: &mut Command, procs: File) {
             (&procs).write_all(b"0")
         });
     }
-}
-
-/// Creates a service's cgroup if needed and opens its `cgroup.procs`.
-///
-/// # Arguments
-///
-/// * `name` - Service name; validated, so safe as a directory name.
-///
-/// # Returns
-///
-/// `cgroup.procs`, open for writing and closed on exec.
-///
-/// # Errors
-///
-/// Returns the I/O error from creating the directory or opening the file.
-fn open_cgroup_procs(name: &str) -> io::Result<File> {
-    let dir = cgroup_dir(name);
-
-    match fs::create_dir(&dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
-    }
-
-    OpenOptions::new().write(true).open(dir.join("cgroup.procs"))
-}
-
-/// Builds the cgroup directory for a service.
-///
-/// # Arguments
-///
-/// * `name` - Service name.
-///
-/// # Returns
-///
-/// `/sys/fs/cgroup/<name>`.
-fn cgroup_dir(name: &str) -> PathBuf {
-    Path::new(CGROUP_ROOT).join(name)
 }
 
 /// Describes an exit status for the log.
@@ -507,11 +507,6 @@ mod tests {
             .find(|candidate| candidate.is_file())
             .unwrap();
         found.to_str().unwrap().to_owned()
-    }
-
-    #[test]
-    fn each_service_gets_its_own_cgroup_under_the_root() {
-        assert_eq!(cgroup_dir("sshd"), PathBuf::from("/sys/fs/cgroup/sshd"));
     }
 
     #[test]

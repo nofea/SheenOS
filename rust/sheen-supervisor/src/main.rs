@@ -1,13 +1,15 @@
 //! SheenOS service supervisor.
 //!
 //! Started by `sheen-init`. Loads service files from `/etc/sheen/services`,
-//! starts them in dependency order, restarts them by policy, and logs their
-//! output to `/run/sheen/log`. `SIGTERM` stops every service and exits.
+//! kills whatever a previous supervisor left running, starts the services in
+//! dependency order, restarts them by policy, and logs their output to
+//! `/run/sheen/log`. `SIGTERM` stops every service and exits.
 //!
 //! `sheen-supervisor --check <dir>` validates a services directory and
 //! exits; `make check` runs it so a broken service file fails on the PC
 //! instead of at boot.
 
+mod cgroup;
 mod load;
 mod logbook;
 mod runner;
@@ -21,6 +23,7 @@ use std::time::Duration;
 
 use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
 use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
+use nix::unistd::{getppid, Pid};
 
 use sheen_service_spec::start_order;
 
@@ -36,6 +39,9 @@ const LOG_PATH: &str = "/run/sheen/log";
 /// How often the main loop reaps children and checks restart timers.
 const TICK: Duration = Duration::from_millis(200);
 
+/// PID of `sheen-init`, the only process that may start the supervisor.
+const INIT_PID: Pid = Pid::from_raw(1);
+
 /// Source name the supervisor uses for its own log lines.
 const SELF_NAME: &str = "supervisor";
 
@@ -48,15 +54,23 @@ static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 ///
 /// Success after an orderly stop or a passing `--check`; failure otherwise.
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
-    if let [_, flag, dir] = args.as_slice() {
-        if flag == "--check" {
-            return check(Path::new(dir));
+    match args.as_slice() {
+        ["--check", dir] => check(Path::new(dir)),
+        // Starting up kills every process in the services' cgroups, so a second
+        // supervisor started by hand would take down SSH and everything else.
+        [] if getppid() != INIT_PID => {
+            eprintln!("sheen-supervisor: refusing to run: not started by init (PID 1)");
+            ExitCode::FAILURE
+        }
+        [] => run(),
+        _ => {
+            eprintln!("usage: sheen-supervisor --check <dir>");
+            ExitCode::FAILURE
         }
     }
-
-    run()
 }
 
 /// Validates a services directory, printing every problem found.
@@ -115,6 +129,8 @@ fn run() -> ExitCode {
 
         return ExitCode::FAILURE;
     };
+
+    runner.kill_leftovers();
 
     while !STOP_REQUESTED.load(Ordering::Relaxed) {
         reap_children(&mut runner);
