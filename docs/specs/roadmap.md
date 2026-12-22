@@ -57,6 +57,8 @@ re-run on the phone before any display work):
   lock and M1 check 16. The kernel releases it when a supervisor dies, so crash recovery still works. Services
   must not inherit the lock's file descriptor.
   Both passed M1 checks 1–16 on the phone on 2026-12-22 (rootfs `20261222142327`).
+- [ ] Mark slot B as successfully booted after a good boot (NFR-01, decision 30, T14; owner, 2026-12-22). Blocks M2
+  display work. Host test `scripts/mark-boot-good-test.sh`, M1 checks 17–19. Automatic fallback stays in M9 (FR-71).
 - [ ] Add a `ramoops` DT node if boot debugging needs it (optional; doesn't block M2).
 
 ## M2: Display, compositor, touch
@@ -70,6 +72,7 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 **Tasks** (start after the M1 follow-ups above pass on the phone):
 - [ ] A directory and package for services that every image ships (eudev, compositor), separate from `services/dev`,
   with `make services-check` validating both directories as one set, so an `after` can cross them (FR-07, FR-12).
+  Move `boot-good` there too, and add the compositor to the services it watches (decision 30).
 - [ ] eudev as a supervised service, plus a run-once service that runs `udevadm trigger` and `udevadm settle`; the
   compositor starts after that one, because a running eudev doesn't mean the devices are ready. Add the needed
   kernel module packages to the image: display, GPU, touch, battery, charger, RTC, the display clocks
@@ -138,6 +141,8 @@ routing (open upstream problem, pmaports #3044).
 **Scope:** read-only rootfs (dm-verity: format decision card at M6 start); LUKS2 argon2id `userdata`;
 passphrase prompt at boot (needs an initramfs or an early unlock step); lock screen with PIN and rate
 limiting; emergency call from the lock screen.
+**Note:** `boot-good` compares `/` with `system_b`. Under dm-verity `/` is a mapped device, so that check must change,
+or the slot is never marked good (decision 30).
 **Requirements:** FR-33, FR-50, FR-51, FR-52.
 **Exit:** data unreadable without the passphrase; `/` read-only; emergency (test) number dialable while locked.
 
@@ -163,9 +168,8 @@ limiting; emergency call from the lock screen.
 **Scope:** RAUC or SWUpdate (decision card at M9 start); bundle signing outside the repo; boot-count
 fallback; `sheenos-image` release recipe without `sheen-dev-access`; log export in settings.
 **Tasks carried over:**
-- [ ] Investigate slot B's boot status for FR-71: SheenOS never marks its slot successful, and the retry count
-  has been seen to change (architecture.md *Open items*). Until then, if slot B stops being chosen, try
-  `fastboot set_active b`.
+- [ ] Automatic fallback (FR-71): SheenOS marks slot B good (decision 30), but nothing clears that flag when the same
+  build later stops booting, and slot A holds nothing bootable. Decide how the update tool and `boot-good` share this.
 
 **Requirements:** FR-12, FR-50, FR-70, FR-71, FR-72, NFR-07.
 **Exit:** an update installs to the inactive slot; a broken update rolls back by itself; a tampered bundle is rejected.

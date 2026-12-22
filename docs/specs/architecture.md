@@ -1,6 +1,6 @@
 # SheenOS architecture
 
-Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07, 23 on 2026-12-21, 24–29 on 2026-12-22).
+Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07, 23 on 2026-12-21, 24–30 on 2026-12-22).
 Related: [requirements.md](requirements.md) · [security.md](security.md) · [roadmap.md](roadmap.md) · [testing.md](testing.md)
 
 ## Overview
@@ -47,6 +47,7 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 27 | Device manager | eudev (oe-core recipe) as a supervised root service: loads kernel modules, sets device permissions and feeds libinput. The display, GPU and touch drivers stay modules. `sheen-compositor` runs as its own non-root user with access only to the display and input devices | libinput needs udev, and M3 and M4 have devices to manage too. Drivers built into the kernel would ask for GPU firmware before the rootfs is mounted. Trade-off accepted by the owner: one more root daemon written in C, and some boot time. Chosen by the owner 2026-12-22 |
 | 28 | Kernel source (7.x) | sdm670-mainline tag `sdm670-v7.3.7`, pinned to its commit, with the config pmaports ships for that version plus `sheen.cfg` | Same approach as decision 18, on a newer kernel: pmaports packages 7.3.7 for sargo (checked 2026-12-22). The 6.11.3 known-good images stay the recovery set until 7.x passes the M1 checklist. The owner chose the move and the tag on 2026-12-22; the config source follows decision 18 |
 | 29 | App user and launching | Apps run as their own non-root user, separate from the compositor's. A small root service, the app launcher, does only this: the compositor asks it over a local socket to start an installed app by its ID, and it starts that app as the app user | A non-root compositor can't switch users, and apps sharing its user could read touch input and the screen. The supervisor stays unchanged in its role. The launcher accepts only IDs from the root-owned app list, never a command line, and only the compositor's user can reach its socket. Trade-off accepted by the owner: one more root process to maintain. Chosen by the owner 2026-12-22 |
+| 30 | Marking the slot good | Once per boot, the `boot-good` service sets slot B's "successful" flag with `qbootctl` 0.2.2, pinned to its commit. A good boot means: `/` is `system_b` (so never in a RAM boot), and the services named in the service file (now dhcpd and sshd) ran for 30 s without a restart. It can't tell a kernel from `boot_b` from the same image started with `fastboot boot`, so `-boot.img` must only be flashed, never RAM-booted. The tool is patched to look for partitions only in `/run/sheen/boot-slot`, where the script links just `boot_a` and `boot_b` | Without the flag the bootloader gives up on the slot after about three boots and stops in fastboot (seen 2026-12-22). postmarketOS uses qbootctl on sargo. The tool normally handles every `_b` entry, and has a bug that flips the "unbootable" flag on all of them if the slot is marked unbootable; the private directory keeps it to `boot_b`. Trade-off accepted by the owner: a small third-party C program that runs as root and writes the partition table. Chosen by the owner 2026-12-22; the definition of a good boot and the patch are delegated decisions |
 
 ## Components
 
@@ -64,6 +65,7 @@ flowchart TB
         GAD["usb-gadget (dev)"]
         DHCP["udhcpd (dev)"]
         SSH["dropbear (dev)"]
+        GOOD["boot-good (once per boot)"]
         DBUS["dbus-broker (M3)"]
         MM["ModemManager + qrtr/rmtfs/pd-mapper (M3)"]
         PW["PipeWire + WirePlumber (M4)"]
@@ -90,6 +92,7 @@ flowchart TB
 | `sheen-init` | `rust/sheen-init` | PID 1: early mounts, start and restart the supervisor, reap orphans, reboot and power-off. No parsing and no config, because a crash here panics the kernel |
 | `sheen-service-spec` | `rust/sheen-service-spec` | Library: typed, validated TOML service definitions and dependency ordering |
 | `sheen-supervisor` | `rust/sheen-supervisor` | Takes a single-instance lock (`/run/sheen/supervisor.lock`), loads service files, kills what a crashed supervisor left in the services' cgroups, starts services in order, restarts by policy, cgroups, log capture, `--check` mode for the build host |
+| `boot-good` | `meta-sheenos/recipes-sheenos/sheen-boot-good`, `recipes-support/qbootctl` | Marks slot B as successfully booted after a good boot (decision 30) |
 | Service files | `services/` | One TOML file per service, validated by `make check` and installed to `/etc/sheen/services` |
 | Yocto layer | `meta-sheenos/` | Machine `sargo`, distro `sheenos`, kernel, boot image class, images, packaging of the Rust workspace |
 
@@ -115,7 +118,7 @@ Android bootloader (unlocked)
       holds the rootfs and the kernel runs its /init -> /sbin/init instead)
   -> /sbin/init = sheen-init (PID 1): mounts /proc /sys /dev /run /tmp, cgroup2
   -> /usr/sbin/sheen-supervisor -> /etc/sheen/services/*.toml
-       usb-gadget (runs once) -> udhcpd, dropbear (key only)
+       usb-gadget (runs once) -> udhcpd, dropbear (key only) -> boot-good (runs once, decision 30)
 ```
 Boot image layout comes from pmaports `device-google-sargo/deviceinfo`: page size 4096, base 0,
 kernel offset 0x8000, ramdisk offset 0x1000000, tags offset 0x100, appended DTB. The bootloader needs a
@@ -186,5 +189,13 @@ make flash-b  ──► fastboot flash boot_b, set_active b
 - **Slot B is never marked successful.** Confirmed as a problem on 2026-12-22: after `make flash-b`, a reboot and a
   power-off, the next power-on stopped in fastboot with `slot-retry-count:b 0`, `slot-unbootable:b yes` and
   `slot-successful:b no`. So about three boots, on any kernel. `fastboot set_active b` resets the counter.
+  Decision 30 fixes it; not tested on the phone yet. `make flash-b` runs `set_active b`, which should clear
+  the flag (Qualcomm's public bootloader source does that; not checked on the phone), so a newly installed build has to
+  prove itself again. Once a build is marked good, a later failure of the same build no
+  longer ends in fastboot by itself: use the buttons. Automatic fallback is M9 (FR-71).
+- **Backup partition table.** The phone's backup GPT header points at the primary entries (LBA 2), not at the backup
+  copy just before it (read 2026-12-22, before SheenOS ever wrote the table). qbootctl follows the header, so that
+  copy doesn't get the new flag and no longer matches the header's checksum. Nothing that follows the header notices.
+  A verified copy of both tables is on the PC, in `~/.local/share/sheenos/gpt-backup/20261222`.
 - **License** not chosen yet. Recipes say `CLOSED` and crates are `publish = false` (NFR-09).
 - **Firmware** (`firmware-google-sargo`, sources pinned in pmaports) is packaged at M3, except the GPU files (M2, decision 26).

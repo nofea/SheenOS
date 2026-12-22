@@ -22,8 +22,8 @@ can't learn quickly from the code.
 
 ## Status
 
-M1 (boot to own init + USB SSH): done 2026-12-22, all testing.md M1 checks pass on slot B. Next are the
-follow-ups listed under M1 in roadmap.md, then M2. Install flow: `make boot-ram`, `make install-b`, then
+M1 (boot to own init + USB SSH): done 2026-12-22, and kernel 7.3.7 passes the same checks. One follow-up under M1 in
+roadmap.md still blocks M2: marking slot B as booted (decision 30). Install flow: `make boot-ram`, `make install-b`, then
 `make flash-b` (decision 23).
 
 ## Phone safety (hard rules)
@@ -32,6 +32,8 @@ follow-ups listed under M1 in roadmap.md, then M2. Install flow: `make boot-ram`
   fallback. Recovery is fastboot, a RAM boot and reinstalling slot B (NFR-01).
 - Never write the bootloader, `vbmeta_*`, `persist`, `modem_*` or EFS partitions, and never `fastboot oem lock`.
   Losing EFS or modem data can permanently break calls.
+- The partition table is off limits too, except `boot_b`'s slot flags, which only the `boot-good` service changes
+  (decision 30). Never run `qbootctl` by hand, and never link more than `boot_a` and `boot_b` for it.
 - Flashing is the owner's call: give the commands, don't run `fastboot flash` unprompted.
 - Fastboot mode: unplug the cable (USB power turns the phone back on), hold **Power + Volume Down** until fastboot
   appears, then plug straight into the PC, not through a hub (the link drops).
@@ -86,7 +88,8 @@ The build log is in `build/build.log` when the build runs in the background. Ima
 - **The dev rootfs is mounted read-write** (decision 22) until dm-verity arrives at M6.
 - **Boot image:** header v0, DTB appended to `Image.gz` (values from pmaports deviceinfo), and an
   **empty ramdisk**: without one the bootloader silently boots the other slot. The `-ramboot.img`
-  variant carries the whole rootfs as its ramdisk, for `fastboot boot` only.
+  variant carries the whole rootfs as its ramdisk, for `fastboot boot` only. Never `fastboot boot` the plain
+  `-boot.img`: it mounts `system_b`, so `boot-good` would vouch for a `boot_b` that never ran.
 - **The bootloader can't flash `system_a`/`system_b`** (retrofit dynamic partitions). Write them raw with
   `make install-b` from a RAM-booted phone, never through fastbootd.
 - **Kernel:** sdm670-mainline tag `sdm670-v7.3.7` plus the unmodified pmaports config for it (`files/defconfig`).

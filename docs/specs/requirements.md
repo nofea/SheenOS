@@ -85,7 +85,7 @@ IDs are stable. Never renumber them. Mark a dropped requirement *Withdrawn* inst
 
 | ID | Requirement | Target | Milestone |
 |----|-------------|--------|-----------|
-| NFR-01 | Recovery: every build can be undone from the bootloader. | From fastboot, a known-good image boots from RAM with SSH, and can be reinstalled to slot B and boots (decision 24). Recovery doesn't depend on slot A. Nothing ever overwrites the bootloader, `persist`, `modem` or the EFS partitions. | All |
+| NFR-01 | Recovery: every build can be undone from the bootloader. | From fastboot, a known-good image boots from RAM with SSH, and can be reinstalled to slot B and boots (decision 24). Recovery doesn't depend on slot A. Nothing ever overwrites the bootloader, `persist`, `modem` or the EFS partitions. In the partition table, SheenOS changes only `boot_b`'s slot flags and the checksums that cover them (decision 30). A build that boots well keeps booting: the bootloader doesn't give up on slot B. | All |
 | NFR-02 | Boot time from power key to home screen. | ≤ 30 s (assumption; measured on the phone in M2, and the owner confirms or changes it then). | M2 |
 | NFR-03 | Battery life in light daily use. | ≥ 1 day; ≤ 3 %/h with the screen off and suspended (assumption, revisit at M7). | M7 |
 | NFR-04 | Memory safety: all own code is Rust; `unsafe` only with a `// SAFETY:` comment. | `make check` passes; every `unsafe` block has a SAFETY comment. | All |

@@ -52,6 +52,7 @@ so treat them as unverified until someone checks them.
 | T11 | A malicious or broken Wayland client crashes the compositor, reads another client's content or grabs input | 4 | Client requests are untrusted input, validated by smithay and by our own handlers; no screen-capture or input-injection protocol is offered; apps run as a separate user that can reach the Wayland socket and the GPU render node, but not the input or display nodes (decision 29); the compositor runs as its own non-root user (decision 27). Residual: the shell shares the process, so a crash also takes down open apps (decision 25) | M2 |
 | T12 | A compromised device manager or GPU blob | 5 | eudev runs as root because it loads modules and sets device permissions; it comes from oe-core and gets its security updates there. The GPU firmware is pinned by commit and checksum (decision 26) | M2 |
 | T13 | The app launcher, which runs as root, is tricked into running something else or as the wrong user | 4 | Its socket accepts only the compositor's user, checked by peer credentials; requests are size-limited app IDs looked up in a root-owned list, never commands; it drops to the app user, clears groups and environment before exec (decision 29) | M2 |
+| T14 | A bug, or a power loss at the wrong moment, damages the partition table when the slot is marked good | — | `qbootctl` is pinned by commit and can only reach `boot_a` and `boot_b`; it writes at most once per installed build, and a failed write isn't retried until the next boot. On a copy of the phone's real table, only `boot_b`'s flag byte and the checksums changed, and after a power loss at any step one header still matched its entries (decision 30) | M1 |
 
 ## Secure-coding baseline
 
@@ -79,7 +80,7 @@ so treat them as unverified until someone checks them.
 
 ## Accepted risks
 
-The owner accepted the kernel risk on 2026-12-21 and the recovery and supervisor risks on 2026-12-22. The bootloader risk is still proposed and waits for the owner's explicit acceptance.
+The owner accepted the kernel risk on 2026-12-21 and the recovery, supervisor and partition table risks on 2026-12-22. The bootloader risk is still proposed and waits for the owner's explicit acceptance.
 
 | Risk | Reason | Accepted by | Date | Revisit when |
 |------|--------|-------------|------|--------------|
@@ -87,6 +88,7 @@ The owner accepted the kernel risk on 2026-12-21 and the recovery and supervisor
 | 6.11.3 kernel is past upstream support | It is the version whose config is known to boot sargo | Owner | 2026-12-21 | **Closed 2026-12-22:** kernel 7.3.7 (decision 28) passed M1 checks 1–16 on the phone |
 | No second system boots by itself, so a broken slot B leaves the phone unusable until it is recovered with a PC and a cable (decision 24) | Slot A's Android doesn't boot, the owner doesn't need postmarketOS, and recovery from fastboot is proven | Owner | 2026-12-22 | M9 adds the automatic A/B fallback (FR-71), or the phone becomes the daily driver earlier |
 | A second `sheen-supervisor` that root starts in the background can pass the start guard, kill the running services and compete with the real one, dropping SSH until a reboot | It takes root and a deliberate start by hand; normal boots, crashes and restarts are not affected. Reproduced in a container | Owner | 2026-12-22 | **Closed 2026-12-22:** the single-instance lock passed M1 check 16 on the phone |
+| A small third-party C program (`qbootctl`) runs as root and writes `boot_b`'s flags in the partition table (T14, decision 30). It doesn't check the table's checksums before it writes | Without it the phone needs a PC after about three boots. A verified copy of the table is on the PC | Owner | 2026-12-22 | M9 chooses the update tool, which may bring its own slot handling |
 
 ## Pending decisions
 

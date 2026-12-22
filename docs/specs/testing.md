@@ -6,7 +6,7 @@ Status: Approved 2026-12-07. Related: [requirements.md](requirements.md) · [roa
 
 | Layer | What | Where it runs | Command |
 |-------|------|---------------|---------|
-| 1. Unit tests | Pure logic: service-file parsing and limits, dependency ordering, when the runner starts a service (FR-03), restart policy and back-off (FR-04, `fr04_*`), killing what a previous supervisor left in a cgroup (FR-02, `fr02_*`, on fake cgroup files), the single-instance lock (FR-02, `fr02_*`), the exit status of `--check` (FR-07, `fr07_*`), user lookup and a service's environment (FR-05, `fr05_*`, which spawns `env` as the test's own user), log rotation, path builders. Written test-first for new logic | Host, CI | `make test` |
+| 1. Unit tests | Pure logic: service-file parsing and limits, dependency ordering, when the runner starts a service (FR-03), restart policy and back-off (FR-04, `fr04_*`), killing what a previous supervisor left in a cgroup (FR-02, `fr02_*`, on fake cgroup files), the single-instance lock (FR-02, `fr02_*`), the exit status of `--check` (FR-07, `fr07_*`), when a boot counts as good (NFR-01, `scripts/mark-boot-good-test.sh`), user lookup and a service's environment (FR-05, `fr05_*`, which spawns `env` as the test's own user), log rotation, path builders. Written test-first for new logic | Host, CI | `make test` |
 | 2. Static checks | rustfmt, taplo, clippy `-D warnings` plus `undocumented_unsafe_blocks` (NFR-04, workspace `[lints]`), shellcheck, actionlint | Host, CI | `make fmt-check lint script-check` |
 | 3. Config validation | Every shipped service file parses, and the set can be ordered | Host, CI | `make services-check` |
 | 4. Supply chain | RustSec advisories, licenses, sources (`cargo deny`); secrets in history (`gitleaks`) | Host, CI | `make security` |
@@ -96,6 +96,24 @@ The pin check (layer 4b) is the lasting guard.
 | 14 | From fastboot: `make boot-ram`, SSH in, `make install-b`, then `make flash-b` from fastboot | The RAM boot gives SSH, `system_b` verifies, and slot B boots | NFR-01 | Pass 2026-12-22 |
 | 15 | After check 10: `grep -l '^State:.*Z' /proc/[0-9]*/status` | Prints nothing: no zombie processes (works with BusyBox, whose `ps -o` support depends on its build options) | FR-02 | Pass 2026-12-22 |
 | 16 | From an SSH shell: `(sh -c 'sleep 1; exec sheen-supervisor' &); sleep 3` (the wait makes it a real orphan, so its parent is PID 1), then `ps` and `tail /run/sheen/log` | The second supervisor says another one is running and exits; SSH stays up, the service PIDs don't change, and nothing is added to the log by it | FR-02 | Pass 2026-12-22 |
+| 17 | In a RAM boot, a minute after it starts: `grep boot-good /run/sheen/log` | "not running from system_b", and no slot is marked | NFR-01 | |
+| 18 | On slot B, a minute after `make flash-b` boots it: `grep boot-good /run/sheen/log` and `cmp` the partition table with the copy on the PC (commands below) | "Marked boot successful"; only `boot_b`'s flag byte and the checksums differ | NFR-01, T14 | |
+| 19 | Reboot at least five times, waiting for SSH each time; then `fastboot getvar all` | It never stops in fastboot; `slot-successful:b yes`, `slot-unbootable:b no` | NFR-01 | |
+
+**Reading the table for check 18** (read-only; `mmcblk0` has 122142720 sectors):
+
+```sh
+OLD=~/.local/share/sheenos/gpt-backup/20261222; NEW=$(mktemp -d)
+ssh root@172.16.42.1 dd if=/dev/mmcblk0 bs=512 count=34 > "$NEW/gpt-primary.bin"
+ssh root@172.16.42.1 dd if=/dev/mmcblk0 bs=512 skip=122142687 count=33 > "$NEW/gpt-backup.bin"
+cmp -l "$OLD/gpt-primary.bin" "$NEW/gpt-primary.bin"
+cmp -l "$OLD/gpt-backup.bin" "$NEW/gpt-backup.bin"
+```
+
+`cmp` counts bytes from 1. Expected in the primary: up to 4 bytes each at 529 and 601 (the checksums), and byte 2743
+(`boot_b`'s flags; the retry count in the same byte may differ too). In the backup: up to 4 bytes each at 16401 and 16473.
+If the bootloader has updated the table since the copy was made, other flag bytes can differ: compare with a table read
+just before the check instead.
 
 **Why check 14 changed:** it used to be `fastboot set_active a && fastboot reboot`, expecting postmarketOS.
 That **failed** on 2026-12-22: slot A showed Android recovery ("No command"), because it holds stock Android,
@@ -108,7 +126,7 @@ Only `boot_b` and `system_b` are ever written, so [Recovery](#recovery) can put 
 
 ### M2
 
-Preparation: the M1 follow-ups (kernel 7.x, supervisor lock) have passed M1 checks 1–16 first. Install as in M1.
+Preparation: the M1 follow-ups (kernel 7.x, supervisor lock, marking the slot good) have passed M1 checks 1–19 first. Install as in M1.
 `boot_b` and `system_b` must come from the same build, or the kernel modules won't load and the screen stays off.
 
 | # | Check | Expected | Req | Result |
