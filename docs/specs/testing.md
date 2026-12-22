@@ -38,7 +38,7 @@ phone in fastboot and reinstall the last known-good images. Copies are kept outs
 `~/.local/share/sheenos/known-good/<rootfs timestamp>`, each with a `SHA256SUMS`:
 
 ```sh
-GOOD=~/.local/share/sheenos/known-good/20261222142327   # kernel 7.3.7; 20261222005817 is the 6.11.3 set
+GOOD=~/.local/share/sheenos/known-good/20261222145810   # 7.3.7 with boot-good; 20261222005817 is the 6.11.3 set
 (cd "$GOOD" && sha256sum -c SHA256SUMS)
 make boot-ram DEPLOY="$GOOD"    # SheenOS from RAM, with SSH; writes nothing
 make install-b DEPLOY="$GOOD"   # rootfs to system_b
@@ -67,6 +67,7 @@ across the reboot in check 13 (decision 22).
 
 **Kernel 7.3.7 run (2026-12-22):** the results below are for rootfs `20261222142327` (kernel
 `7.3.7-sdm670-g9f87d772b907`, commit `8ccd99b`), on slot B after a RAM boot. Its images are in the known-good folder.
+Checks 17–19 are for rootfs `20261222145810` (commit `ad410b5`, same kernel), which adds `boot-good`.
 This run also showed that slot B stops booting after about three boots (architecture.md *Open items*).
 
 **M1 closing run (2026-12-22):** checks 1–15 also passed on rootfs `20261222005817`, built from `28ebe9f` plus
@@ -96,9 +97,9 @@ The pin check (layer 4b) is the lasting guard.
 | 14 | From fastboot: `make boot-ram`, SSH in, `make install-b`, then `make flash-b` from fastboot | The RAM boot gives SSH, `system_b` verifies, and slot B boots | NFR-01 | Pass 2026-12-22 |
 | 15 | After check 10: `grep -l '^State:.*Z' /proc/[0-9]*/status` | Prints nothing: no zombie processes (works with BusyBox, whose `ps -o` support depends on its build options) | FR-02 | Pass 2026-12-22 |
 | 16 | From an SSH shell: `(sh -c 'sleep 1; exec sheen-supervisor' &); sleep 3` (the wait makes it a real orphan, so its parent is PID 1), then `ps` and `tail /run/sheen/log` | The second supervisor says another one is running and exits; SSH stays up, the service PIDs don't change, and nothing is added to the log by it | FR-02 | Pass 2026-12-22 |
-| 17 | In a RAM boot, a minute after it starts: `grep boot-good /run/sheen/log` | "not running from system_b", and no slot is marked | NFR-01 | |
-| 18 | On slot B, a minute after `make flash-b` boots it: `grep boot-good /run/sheen/log` and `cmp` the partition table with the copy on the PC (commands below) | "Marked boot successful"; only `boot_b`'s flag byte and the checksums differ | NFR-01, T14 | |
-| 19 | Reboot at least five times, waiting for SSH each time; then `fastboot getvar all` | It never stops in fastboot; `slot-successful:b yes`, `slot-unbootable:b no` | NFR-01 | |
+| 17 | In a RAM boot, a minute after it starts: `grep boot-good /run/sheen/log` | "not running from system_b", and no slot is marked | NFR-01 | Pass 2026-12-22 |
+| 18 | On slot B, a minute after `make flash-b` boots it: `grep boot-good /run/sheen/log` and `cmp` the partition table with the copy on the PC (commands below) | "Marked boot successful"; only `boot_b`'s flag byte and the checksums differ | NFR-01, T14 | Pass 2026-12-22 (byte 2743 went from `0x17` to `0x57`; nothing but the checksums changed besides it) |
+| 19 | Reboot at least five times, waiting for SSH each time; then `fastboot getvar all` | It never stops in fastboot; `slot-successful:b yes`, `slot-unbootable:b no` | NFR-01 | Reboots pass 2026-12-22: five in a row, 18–19 s each, and the table didn't change again. **Still to do:** the `getvar` read, at the next fastboot session |
 
 **Reading the table for check 18** (read-only; `mmcblk0` has 122142720 sectors):
 
@@ -112,6 +113,9 @@ cmp -l "$OLD/gpt-backup.bin" "$NEW/gpt-backup.bin"
 
 `cmp` counts bytes from 1. Expected in the primary: up to 4 bytes each at 529 and 601 (the checksums), and byte 2743
 (`boot_b`'s flags; the retry count in the same byte may differ too). In the backup: up to 4 bytes each at 16401 and 16473.
+`boot-good` also logs `Couldn't find cmdline arg: 'slot_suffix'` and `Unable to read boot slot property`. That is
+harmless: the forced command line (decision 19) hides the bootloader's argument, and the script names the slot itself.
+
 If the bootloader has updated the table since the copy was made, other flag bytes can differ: compare with a table read
 just before the check instead.
 

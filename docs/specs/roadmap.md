@@ -58,7 +58,8 @@ re-run on the phone before any display work):
   must not inherit the lock's file descriptor.
   Both passed M1 checks 1–16 on the phone on 2026-12-22 (rootfs `20261222142327`).
 - [ ] Mark slot B as successfully booted after a good boot (NFR-01, decision 30, T14; owner, 2026-12-22). Blocks M2
-  display work. Host test `scripts/mark-boot-good-test.sh`, M1 checks 17–19. Automatic fallback stays in M9 (FR-71).
+  display work. Host test `scripts/mark-boot-good-test.sh`, M1 checks 17–19:
+  passed 2026-12-22 except the final `getvar` read of check 19. Automatic fallback stays in M9 (FR-71).
 - [ ] Add a `ramoops` DT node if boot debugging needs it (optional; doesn't block M2).
 
 ## M2: Display, compositor, touch

@@ -189,13 +189,14 @@ make flash-b  ──► fastboot flash boot_b, set_active b
 - **Slot B is never marked successful.** Confirmed as a problem on 2026-12-22: after `make flash-b`, a reboot and a
   power-off, the next power-on stopped in fastboot with `slot-retry-count:b 0`, `slot-unbootable:b yes` and
   `slot-successful:b no`. So about three boots, on any kernel. `fastboot set_active b` resets the counter.
-  Decision 30 fixes it; not tested on the phone yet. `make flash-b` runs `set_active b`, which should clear
+  Decision 30 fixes it: on 2026-12-22 the phone rebooted five times in a row without the count going down. `make flash-b` runs `set_active b`, which should clear
   the flag (Qualcomm's public bootloader source does that; not checked on the phone), so a newly installed build has to
   prove itself again. Once a build is marked good, a later failure of the same build no
   longer ends in fastboot by itself: use the buttons. Automatic fallback is M9 (FR-71).
 - **Backup partition table.** The phone's backup GPT header points at the primary entries (LBA 2), not at the backup
   copy just before it (read 2026-12-22, before SheenOS ever wrote the table). qbootctl follows the header, so that
   copy doesn't get the new flag and no longer matches the header's checksum. Nothing that follows the header notices.
+  The bootloader itself does keep that copy in step when it writes the table (seen 2026-12-22).
   A verified copy of both tables is on the PC, in `~/.local/share/sheenos/gpt-backup/20261222`.
 - **License** not chosen yet. Recipes say `CLOSED` and crates are `publish = false` (NFR-09).
 - **Firmware** (`firmware-google-sargo`, sources pinned in pmaports) is packaged at M3, except the GPU files (M2, decision 26).
