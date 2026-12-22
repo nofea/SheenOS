@@ -84,7 +84,7 @@ The owner accepted the kernel risk on 2026-12-21 and the recovery and supervisor
 | Risk | Reason | Accepted by | Date | Revisit when |
 |------|--------|-------------|------|--------------|
 | Unlocked bootloader allows evil-maid attacks (T2) | Relocking the sargo bootloader with custom keys for a non-Android OS is not known to work. Decision 9 already assumes it stays unlocked | *pending* | — | A supported way to relock with custom keys appears |
-| 6.11.3 kernel is past upstream support | It is the version whose config is known to boot sargo | Owner | 2026-12-21 | The 7.x follow-up right after M1 exits: move to sdm670-mainline 7.x |
+| 6.11.3 kernel is past upstream support | It is the version whose config is known to boot sargo | Owner | 2026-12-21 | Fixed in the build: the kernel is now 7.3.7 (decision 28). Closes when that image passes the M1 checklist on the phone; the installed and known-good images are still 6.11.3 |
 | No second system boots by itself, so a broken slot B leaves the phone unusable until it is recovered with a PC and a cable (decision 24) | Slot A's Android doesn't boot, the owner doesn't need postmarketOS, and recovery from fastboot is proven | Owner | 2026-12-22 | M9 adds the automatic A/B fallback (FR-71), or the phone becomes the daily driver earlier |
 | A second `sheen-supervisor` that root starts in the background can pass the start guard, kill the running services and compete with the real one, dropping SSH until a reboot | It takes root and a deliberate start by hand; normal boots, crashes and restarts are not affected. Reproduced in a container | Owner | 2026-12-22 | Fixed in the build: a single-instance lock. Closes when M1 check 16 passes on the phone |
 

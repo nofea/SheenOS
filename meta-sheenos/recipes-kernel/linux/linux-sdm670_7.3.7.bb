@@ -1,6 +1,6 @@
 SUMMARY = "Mainline Linux with SDM670 (Pixel 3a) support"
 DESCRIPTION = "The sdm670-mainline kernel and config that postmarketOS ships for sargo \
-(pmaports linux-postmarketos-qcom-sdm670 6.11.3), plus the SheenOS fragment sheen.cfg."
+(pmaports linux-postmarketos-qcom-sdm670 7.3.7), plus the SheenOS fragment sheen.cfg."
 LICENSE = "GPL-2.0-only"
 LIC_FILES_CHKSUM = "file://COPYING;md5=6bc538ed5bd9a7fc9398086aedcd7e46"
 
@@ -14,10 +14,17 @@ SRC_URI = " \
     file://defconfig \
     file://sheen.cfg \
 "
-SRCREV = "f1ea922c858bc5aa6a6c28b4ff10cfb25ce73cad"
+SRCREV = "9f87d772b90731ed8d602bd27e0ce9202450da15"
 
 # Fetch only that commit; the full kernel history is several GB.
 BB_GIT_SHALLOW = "1"
+
+# The config signs modules, and the signing tools link against OpenSSL.
+DEPENDS += "openssl-native"
+
+# As pmaports does: the config keeps debug information, which would make the
+# modules many times larger. It has to happen before they are signed.
+EXTRA_OEMAKE += "INSTALL_MOD_STRIP=1"
 
 KCONFIG_MODE = "alldefconfig"
 KMETA_AUDIT = "0"

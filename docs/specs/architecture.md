@@ -54,7 +54,7 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 flowchart TB
   subgraph Device["Pixel 3a (trust boundary: physical device)"]
     BL["Android bootloader (unlocked, not ours)"]
-    K["Linux 6.11 sdm670-mainline"]
+    K["Linux 7.3 sdm670-mainline"]
     subgraph RootFS["Read-only rootfs (system_b)"]
       INIT["sheen-init (PID 1)"]
       SUP["sheen-supervisor"]
@@ -169,8 +169,11 @@ make flash-b  ──► fastboot flash boot_b, set_active b
 
 ## Open items and risks
 
-- **Old kernel.** 6.11.3 matches the pmaports config but is past upstream support. sdm670-mainline has
-  7.3.x tags. Move to them (with a refreshed config) right after M1 exits.
+- **Kernel compiler.** pmaports builds 7.3.7 with clang; Yocto uses GCC. The options that need clang, Rust or
+  pahole drop out of the config, most notably the kernel's control-flow integrity (`CONFIG_CFI`). 6.11.3 never
+  had it, so nothing is lost against M1. `sheen.cfg` also keeps `DRM_MSM` and the display clocks
+  (`SDM_DISPCC_845`) modules, which pmaports now builds in: without the panel module they would only blank the
+  boot console.
 - **No pstore.** The sargo device tree reserves the debug region but has no `ramoops` node, so failed
   boots leave no log. If M1 fails silently, add a `ramoops` node to the DT.
 - **cmdline force.** It also drops `androidboot.*` arguments, which nothing uses yet. Revisit if a

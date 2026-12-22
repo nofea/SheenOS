@@ -71,7 +71,8 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   with `make services-check` validating both directories as one set, so an `after` can cross them (FR-07, FR-12).
 - [ ] eudev as a supervised service, plus a run-once service that runs `udevadm trigger` and `udevadm settle`; the
   compositor starts after that one, because a running eudev doesn't mean the devices are ready. Add the needed
-  kernel module packages to the image: display, GPU, touch, battery, charger and RTC. The supervisor gives a service
+  kernel module packages to the image: display, GPU, touch, battery, charger, RTC, the display clocks
+  (`SDM_DISPCC_845`) and `evdev` (built in on 6.11.3, a module on 7.x; without it there is no `/dev/input/event*`). The supervisor gives a service
   only its primary group, so the udev rules must fit that (FR-20, FR-21, decision 27). Update the "no udev" comments
   in `init-manager-sheen.inc` and `install-system-b.sh`. Verified by `make services-check` and M2 checks 1–2.
 - [ ] GPU firmware recipe, pinned by commit and checksum (FR-20, NFR-05, decision 26). The device tree loads

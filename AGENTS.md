@@ -89,8 +89,9 @@ The build log is in `build/build.log` when the build runs in the background. Ima
   variant carries the whole rootfs as its ramdisk, for `fastboot boot` only.
 - **The bootloader can't flash `system_a`/`system_b`** (retrofit dynamic partitions). Write them raw with
   `make install-b` from a RAM-booted phone, never through fastbootd.
-- **Kernel:** sdm670-mainline tag `sdm670-v6.11.3` plus the pmaports config (`files/defconfig`). It is
-  out of support; moving to 7.x is the first follow-up after M1 exits.
+- **Kernel:** sdm670-mainline tag `sdm670-v7.3.7` plus the unmodified pmaports config for it (`files/defconfig`).
+  Put every change in `files/sheen.cfg`, never in the defconfig. pmaports builds with clang, we build with GCC, so
+  some options drop out: compare the resulting `.config` with the defconfig after a move.
 
 ## Code rules
 
