@@ -22,7 +22,7 @@ mod load;
 mod order;
 mod spec;
 
-pub use app::{parse_app, AppSpec};
+pub use app::{parse_app, AppSpec, APPS_DIR};
 pub use load::{load_dir, Loaded};
 pub use order::{start_order, OrderError};
 pub use spec::{parse_service, GroupName, RestartPolicy, ServiceName, ServiceSpec, SpecError, UserName};

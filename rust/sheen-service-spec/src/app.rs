@@ -4,6 +4,9 @@ use serde::Deserialize;
 
 use crate::spec::{is_valid_identifier, validate_exec, SpecError};
 
+/// Directory holding the app files on the phone.
+pub const APPS_DIR: &str = "/etc/sheen/apps";
+
 /// Longest displayed name, in characters.
 const MAX_LABEL_CHARS: usize = 64;
 

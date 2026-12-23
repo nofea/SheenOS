@@ -10,7 +10,7 @@ use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmNode, DrmSurface, NodeType};
 use smithay::backend::egl::{EGLContext, EGLDisplay};
-use smithay::backend::renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement};
+use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::solid::{SolidColorBuffer, SolidColorRenderElement};
 use smithay::backend::renderer::element::surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement};
 use smithay::backend::renderer::element::{render_elements, Kind};
@@ -20,10 +20,11 @@ use smithay::output::Mode as OutputMode;
 use smithay::reexports::drm::control::{connector, crtc, Device, Mode, ModeTypeFlags};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::DisplayHandle;
-use smithay::utils::{DeviceFd, Logical, Physical, Point, Rectangle};
+use smithay::utils::{DeviceFd, Logical, Rectangle};
 use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 
 use crate::clients::{Clients, Panel, SCALE};
+use crate::shell::Shown;
 
 /// Shown wherever no window is.
 const BACKGROUND: Color32F = Color32F::new(0.05, 0.07, 0.12, 1.0);
@@ -39,15 +40,15 @@ render_elements! {
     Element<=GlesRenderer>;
     Window=WaylandSurfaceRenderElement<GlesRenderer>,
     Bar=SolidColorRenderElement,
-    Label=MemoryRenderBufferRenderElement<GlesRenderer>,
+    Picture=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
 /// What a frame shows, from top to bottom.
 pub struct Scene<'a> {
     /// Where the volume bar's two parts go, if it is shown.
     pub volume: Option<[Rectangle<i32, Logical>; 2]>,
-    /// Pictures of the home screen, with their top left corners.
-    pub labels: Vec<(Point<i32, Physical>, &'a MemoryRenderBuffer)>,
+    /// The home screen's pictures, which don't overlap.
+    pub home: Vec<Shown<'a>>,
     /// The visible app, if there is one.
     pub window: Option<&'a WlSurface>,
 }
@@ -223,18 +224,18 @@ impl Screen {
             elements.push(SolidColorRenderElement::from_buffer(buffer, corner, scale, 1.0, Kind::Unspecified).into());
         }
 
-        for (corner, picture) in scene.labels {
-            let label = MemoryRenderBufferRenderElement::from_buffer(
+        for shown in scene.home {
+            let picture = MemoryRenderBufferRenderElement::from_buffer(
                 &mut self.renderer,
-                corner.to_f64(),
-                picture,
-                None,
+                shown.corner.to_f64(),
+                shown.picture,
+                Some(shown.opacity),
                 None,
                 None,
                 Kind::Unspecified,
             )
-            .map_err(|error| format!("can't draw a text: {error}"))?;
-            elements.push(label.into());
+            .map_err(|error| format!("can't draw the home screen: {error}"))?;
+            elements.push(picture.into());
         }
 
         if let Some(surface) = scene.window {

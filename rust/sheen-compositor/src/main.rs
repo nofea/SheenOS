@@ -7,7 +7,9 @@
 mod clients;
 mod frames;
 mod gestures;
+mod grid;
 mod input;
+mod launcher;
 mod log;
 mod screen;
 mod shell;
@@ -32,10 +34,11 @@ use smithay::reexports::wayland_server::Display;
 use smithay::wayland::socket::ListeningSocketSource;
 
 use crate::clients::Clients;
-use crate::input::{Input, Key};
+use crate::input::{Input, Key, Touch};
+use crate::launcher::{Answers, Launcher};
 use crate::log::StderrLog;
 use crate::screen::{Card, Scene, Screen};
-use crate::shell::Shell;
+use crate::shell::{Shell, Tap};
 use crate::volume::Volume;
 
 /// The phone has one display device, which also owns the GPU.
@@ -61,6 +64,7 @@ struct Compositor {
     clients: Clients,
     screen: Screen,
     shell: Shell,
+    launcher: Launcher,
     volume: Volume,
     /// Set once a touchscreen was found, for the log.
     has_touchscreen: bool,
@@ -101,7 +105,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let display: Display<Clients> = Display::new()?;
     let handle = display.handle();
-    let shell = Shell::new(card.panel.pixels.w);
+    let shell = Shell::new(card.panel.pixels.w, shell::installed_apps());
     let mut clients = Clients::new(&handle, card.panel, app.uid.as_raw());
     let screen = card.into_screen(&mut clients, &handle)?;
 
@@ -155,6 +159,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         clients,
         screen,
         shell,
+        launcher: Launcher::default(),
         volume: Volume::default(),
         has_touchscreen,
         events,
@@ -206,8 +211,8 @@ impl Compositor {
         let scene = Scene {
             volume: self.volume.bar(Instant::now(), self.clients.screen_size().w),
             // The home screen shows when no app does.
-            labels: if window.is_none() {
-                self.shell.labels()
+            home: if window.is_none() {
+                self.shell.pictures()
             } else {
                 Vec::new()
             },
@@ -237,7 +242,67 @@ impl Compositor {
             Input::Pressed(Key::Power) => self.toggle_screen(),
             _ if !self.clients.frames.screen_is_on() => {}
             Input::Pressed(key) => self.change_volume(key == Key::VolumeUp),
-            Input::Touched(touch) => self.clients.touched(touch),
+            Input::Touched(touch) => self.touched(touch),
+        }
+    }
+
+    /// Passes a touch to the home screen and the apps.
+    ///
+    /// # Arguments
+    ///
+    /// * `touch` - What a finger did.
+    fn touched(&mut self, touch: Touch) {
+        let at_home = self.clients.visible_window().is_none();
+
+        if let Some(tap) = self.shell.touched(touch, at_home) {
+            self.clients.frames.request();
+
+            if let Tap::Opened(id) = tap {
+                self.open_app(&id);
+            }
+        }
+
+        self.clients.touched(touch);
+    }
+
+    /// Asks the launcher for an app, which is shown once it answers or opens a window.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The app's ID.
+    fn open_app(&mut self, id: &str) {
+        let stream = match self.launcher.open(id) {
+            Ok(Some(stream)) => stream,
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("sheen-compositor: can't reach the launcher: {error}");
+                return;
+            }
+        };
+
+        let mut answers = Answers::new();
+        let source = Generic::new(stream, Interest::READ, Mode::Level);
+        let listening = self
+            .events
+            .insert_source(source, move |_, stream, compositor: &mut Compositor| {
+                match answers.read(stream) {
+                    Ok(pids) => {
+                        for pid in pids {
+                            compositor.clients.show_app(pid);
+                        }
+
+                        Ok(PostAction::Continue)
+                    }
+                    Err(error) => {
+                        eprintln!("sheen-compositor: lost the launcher: {error}");
+                        compositor.launcher.disconnected();
+                        Ok(PostAction::Remove)
+                    }
+                }
+            });
+
+        if let Err(error) = listening {
+            self.failure = Some(error.error.into());
         }
     }
 
@@ -247,6 +312,7 @@ impl Compositor {
 
         if !on {
             self.clients.release_fingers();
+            self.shell.release_finger();
 
             if let Err(error) = self.screen.turn_off() {
                 self.failure = Some(error);

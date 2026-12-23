@@ -14,6 +14,8 @@ nix.workspace = true
 # Text of the shell (decision 35): parley places the letters, swash draws them. Without
 # "system" it never looks for the system's fonts. parley 0.14 needs Rust 1.96.
 parley = { version = "0.13.0", default-features = false, features = ["std"] }
+# The names of the apps on the home screen (decision 36).
+sheen-service-spec = { path = "../sheen-service-spec" }
 # Decision 6. Default features are off: they add X11, Vulkan, a seat daemon
 # client and a windowed test backend, none of which the phone uses.
 smithay = { version = "0.7.1", default-features = false, features = [

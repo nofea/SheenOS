@@ -21,12 +21,9 @@ use std::process::ExitCode;
 use nix::libc;
 use nix::unistd::User;
 use sheen_process::cgroup;
-use sheen_service_spec::{load_dir, parse_app};
+use sheen_service_spec::{load_dir, parse_app, APPS_DIR};
 
 use crate::apps::Apps;
-
-/// Directory holding the app files on the phone (decision 36).
-const APPS_DIR: &str = "/etc/sheen/apps";
 
 /// Name of the socket in the runtime directory.
 const SOCKET: &str = "socket";

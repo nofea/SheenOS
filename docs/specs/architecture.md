@@ -166,6 +166,9 @@ without control characters, `exec` and file size as for services, 256 files. A b
 - The home screen shows when no app does. Its status bar has the time (24-hour clock) on the left and the battery level on
   the right. It looks for changes every 5 seconds while the screen is on. The time is `--:--` while the clock says a year
   before 2026, and the level `--%` when the battery doesn't report one.
+- Below the status bar are the apps, four in a row and at most 24, ordered by ID. Each has a tile with the first letter of its name
+  (icons can come with the M5 apps) and its name. The tile fades while a finger is on it; lifting the finger there opens the app,
+  sliding away doesn't. The list is read once, when the compositor starts.
 - Without a touchscreen the compositor still runs, and the log says that none was found.
 - If the display fails, the compositor ends with a message and the supervisor starts it again.
 

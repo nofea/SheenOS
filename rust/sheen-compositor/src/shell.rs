@@ -2,13 +2,17 @@
 
 use std::path::Path;
 
+use sheen_service_spec::{load_dir, parse_app, AppSpec, APPS_DIR};
 use smithay::backend::allocator::Fourcc;
+use smithay::backend::input::TouchSlot;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Physical, Point, Transform};
 
 use crate::clients::SCALE;
+use crate::grid;
+use crate::input::Touch;
 use crate::status;
-use crate::text::Text;
+use crate::text::{Picture, Text};
 
 /// The font, from the `liberation-sans-regular` package.
 const FONT: &str = "/usr/share/fonts/ttf/LiberationSans-Regular.ttf";
@@ -23,6 +27,24 @@ const SIDE: i32 = 20;
 /// Distance of the status bar's texts from the top of the screen, in layout units.
 const TOP: i32 = 8;
 
+/// Height of the letters of an app's name in layout units.
+const NAME_LETTERS: i32 = 12;
+
+/// Widest name in layout units, so that names next to each other stay apart.
+const NAME_WIDTH: i32 = 76;
+
+/// Space between a tile and the name below it in layout units.
+const NAME_GAP: i32 = 6;
+
+/// Height of the letter on a tile in layout units.
+const TILE_LETTER: i32 = 28;
+
+/// Colour of the tiles: blue, green, red and alpha.
+const TILE_COLOR: [u8; 4] = [0x8a, 0x5c, 0x3a, 0xff];
+
+/// Opacity of a tile while a finger is on it.
+const PRESSED: f32 = 0.5;
+
 /// A text on the screen. It is drawn again only when it changes.
 #[derive(Default)]
 pub struct Label {
@@ -31,12 +53,41 @@ pub struct Label {
     width: i32,
 }
 
+/// An app on the home screen.
+struct App {
+    id: String,
+    /// Missing without a font.
+    name: Option<(MemoryRenderBuffer, i32)>,
+    tile: MemoryRenderBuffer,
+}
+
+/// A picture and where it goes.
+pub struct Shown<'a> {
+    /// Top left corner in pixels.
+    pub corner: Point<i32, Physical>,
+    pub picture: &'a MemoryRenderBuffer,
+    /// From 0, invisible, to 1.
+    pub opacity: f32,
+}
+
+/// What a finger did on the home screen. Either way, it looks different afterwards.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Tap {
+    /// An app was pressed or let go of.
+    Changed,
+    /// The app with this ID was tapped.
+    Opened(String),
+}
+
 /// The home screen.
 pub struct Shell {
     /// Missing if the font couldn't be loaded. The phone then works without texts.
     text: Option<Text>,
     time: Label,
     battery: Label,
+    apps: Vec<App>,
+    /// The finger that presses an app, and the app's place.
+    pressed: Option<(TouchSlot, usize)>,
     /// Width of the screen in pixels.
     width: i32,
 }
@@ -60,10 +111,7 @@ impl Label {
 
         let picture = drawer.draw(&text, (LETTERS * SCALE) as f32, max_width);
         self.width = picture.as_ref().map_or(0, |picture| picture.size.0);
-        self.picture = picture.map(|picture| {
-            let format = Fourcc::Argb8888;
-            MemoryRenderBuffer::from_slice(&picture.pixels, format, picture.size, SCALE, Transform::Normal, None)
-        });
+        self.picture = picture.as_ref().map(buffer);
         self.text = text;
         true
     }
@@ -75,18 +123,22 @@ impl Shell {
     /// # Arguments
     ///
     /// * `width` - Width of the screen in pixels.
+    /// * `apps` - The apps to show.
     ///
     /// # Returns
     ///
     /// The home screen. Without a usable font it has no texts, and the log says why.
-    pub fn new(width: i32) -> Self {
-        let text = Text::load(Path::new(FONT))
+    pub fn new(width: i32, apps: Vec<AppSpec>) -> Self {
+        let mut text = Text::load(Path::new(FONT))
             .map_err(|error| eprintln!("sheen-compositor: no texts, can't use {FONT}: {error}"))
             .ok();
+        let apps = apps.into_iter().map(|app| App::new(app, &mut text)).collect();
         let mut shell = Self {
             text,
             time: Label::default(),
             battery: Label::default(),
+            apps,
+            pressed: None,
             width,
         };
         shell.refresh();
@@ -123,34 +175,313 @@ impl Shell {
         self.battery.set(drawer, battery, max_width) || time_changed
     }
 
-    /// Lists the texts to draw.
+    /// Handles a touch.
+    ///
+    /// # Arguments
+    ///
+    /// * `touch` - What a finger did.
+    /// * `at_home` - Whether the home screen is shown.
     ///
     /// # Returns
     ///
-    /// Each picture with its top left corner in pixels.
-    pub fn labels(&self) -> Vec<(Point<i32, Physical>, &MemoryRenderBuffer)> {
-        let right = self.width - SIDE * SCALE - self.battery.width;
+    /// What it meant, or nothing if the home screen looks as before.
+    pub fn touched(&mut self, touch: Touch, at_home: bool) -> Option<Tap> {
+        match (touch, self.pressed) {
+            // A second finger is ignored; the first one decides.
+            (Touch::Down { slot, at, .. }, None) if at_home => {
+                self.pressed = Some((slot, grid::hit(at, self.apps.len())?));
+                Some(Tap::Changed)
+            }
+            (Touch::Moved { slot, at, .. }, Some((finger, app))) if slot == finger => {
+                if grid::hit(at, self.apps.len()) == Some(app) {
+                    return None;
+                }
 
-        [(SIDE * SCALE, &self.time), (right, &self.battery)]
-            .into_iter()
-            .filter_map(|(x, label)| Some(((x, TOP * SCALE).into(), label.picture.as_ref()?)))
-            .collect()
+                self.pressed = None;
+                Some(Tap::Changed)
+            }
+            (Touch::Up { slot, .. }, Some((finger, app))) if slot == finger => {
+                self.pressed = None;
+
+                // An app may have opened its window under the finger.
+                if at_home {
+                    Some(Tap::Opened(self.apps[app].id.clone()))
+                } else {
+                    Some(Tap::Changed)
+                }
+            }
+            (Touch::Cancelled, Some(_)) => {
+                self.release_finger();
+                Some(Tap::Changed)
+            }
+            _ => None,
+        }
     }
+
+    /// Forgets the finger that presses an app, without opening it.
+    pub fn release_finger(&mut self) {
+        self.pressed = None;
+    }
+
+    /// Lists the pictures to draw: the status bar and the apps.
+    ///
+    /// # Returns
+    ///
+    /// Each picture and its place.
+    pub fn pictures(&self) -> Vec<Shown<'_>> {
+        let right = self.width - SIDE * SCALE - self.battery.width;
+        let mut pictures: Vec<Shown> = [(SIDE * SCALE, &self.time), (right, &self.battery)]
+            .into_iter()
+            .filter_map(|(x, label)| {
+                Some(Shown {
+                    corner: (x, TOP * SCALE).into(),
+                    picture: label.picture.as_ref()?,
+                    opacity: 1.0,
+                })
+            })
+            .collect();
+
+        for (index, app) in self.apps.iter().enumerate() {
+            let cell = grid::cell(index);
+            let middle = (2 * cell.loc.x + cell.size.w) * SCALE / 2;
+            let is_pressed = self.pressed.is_some_and(|(_, pressed)| pressed == index);
+
+            pictures.push(Shown {
+                corner: (middle - grid::TILE * SCALE / 2, cell.loc.y * SCALE).into(),
+                picture: &app.tile,
+                opacity: if is_pressed { PRESSED } else { 1.0 },
+            });
+
+            if let Some((picture, width)) = &app.name {
+                pictures.push(Shown {
+                    corner: (middle - width / 2, (cell.loc.y + grid::TILE + NAME_GAP) * SCALE).into(),
+                    picture,
+                    opacity: 1.0,
+                });
+            }
+        }
+
+        pictures
+    }
+}
+
+impl App {
+    /// Draws an app's name and tile.
+    ///
+    /// # Arguments
+    ///
+    /// * `app` - The app.
+    /// * `text` - Draws the letters, if there is a font.
+    ///
+    /// # Returns
+    ///
+    /// The app, ready to show. Its tile has the first letter of its name until apps
+    /// get real icons.
+    fn new(app: AppSpec, text: &mut Option<Text>) -> Self {
+        let mut draw = |letters: &str, size: i32, width: i32| {
+            let drawer = text.as_mut()?;
+            drawer.draw(letters, (size * SCALE) as f32, width * SCALE)
+        };
+        let name = draw(&app.name, NAME_LETTERS, NAME_WIDTH);
+        let first: String = app.name.trim_start().chars().take(1).collect();
+        let letter = draw(&first.to_uppercase(), TILE_LETTER, grid::TILE);
+
+        Self {
+            id: app.id,
+            name: name.map(|name| (buffer(&name), name.size.0)),
+            tile: buffer(&tile(letter.as_ref())),
+        }
+    }
+}
+
+/// Draws a tile.
+///
+/// # Arguments
+///
+/// * `letter` - A letter to put in its middle. It must not be larger than the tile.
+///
+/// # Returns
+///
+/// The tile.
+fn tile(letter: Option<&Picture>) -> Picture {
+    let side = grid::TILE * SCALE;
+    let mut pixels = TILE_COLOR.repeat((side * side) as usize);
+
+    if let Some(letter) = letter {
+        let (width, height) = letter.size;
+        let (left, top) = ((side - width) / 2, (side - height) / 2);
+
+        for (index, source) in letter.pixels.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (left + index as i32 % width, top + index as i32 / width);
+            let start = ((y * side + x) * 4) as usize;
+            let covered = 255 - u32::from(source[3]);
+
+            for (below, above) in pixels[start..start + 4].iter_mut().zip(source) {
+                *below = above + (u32::from(*below) * covered / 255) as u8;
+            }
+        }
+    }
+
+    Picture {
+        pixels,
+        size: (side, side),
+    }
+}
+
+/// Prepares a picture for the renderer.
+///
+/// # Arguments
+///
+/// * `picture` - The picture.
+///
+/// # Returns
+///
+/// A copy that the GPU loads when it is first drawn.
+fn buffer(picture: &Picture) -> MemoryRenderBuffer {
+    MemoryRenderBuffer::from_slice(
+        &picture.pixels,
+        Fourcc::Argb8888,
+        picture.size,
+        SCALE,
+        Transform::Normal,
+        None,
+    )
+}
+
+/// Reads which apps there are (decision 36).
+///
+/// # Returns
+///
+/// The apps that fit on the home screen, by ID. The log names every problem; none
+/// of them keeps the screen off.
+pub fn installed_apps() -> Vec<AppSpec> {
+    let loaded = match load_dir(Path::new(APPS_DIR), parse_app) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprintln!("sheen-compositor: no apps: {APPS_DIR}: {error}");
+            return Vec::new();
+        }
+    };
+
+    for problem in &loaded.problems {
+        eprintln!("sheen-compositor: skipped {problem}");
+    }
+
+    let mut apps = loaded.specs;
+
+    if apps.len() > grid::CAPACITY {
+        eprintln!(
+            "sheen-compositor: {} apps, only the first {} fit",
+            apps.len(),
+            grid::CAPACITY
+        );
+        apps.truncate(grid::CAPACITY);
+    }
+
+    apps
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Makes a home screen as wide as the phone's, with the font from devenv.
+    /// Makes a home screen as wide as the phone's, with two apps and the font from devenv.
     fn shell() -> Shell {
         let font = std::env::var("SHEEN_TEST_FONT").expect("devenv sets SHEEN_TEST_FONT");
+        let mut text = Some(Text::load(Path::new(&font)).unwrap());
+        let apps = [("one", "First"), ("two", "A name that is far too long")]
+            .map(|(id, name)| parse_app(id, &format!("name = {name:?}\nexec = [\"/bin/true\"]")).unwrap())
+            .map(|app| App::new(app, &mut text));
         Shell {
-            text: Some(Text::load(Path::new(&font)).unwrap()),
+            text,
             time: Label::default(),
             battery: Label::default(),
+            apps: apps.into(),
+            pressed: None,
             width: 1080,
         }
+    }
+
+    /// Puts the first finger somewhere.
+    fn down(x: f64, y: f64) -> Touch {
+        let (slot, at) = (Some(0).into(), (x, y).into());
+        Touch::Down { slot, at, time: 1 }
+    }
+
+    /// Moves the first finger.
+    fn moved(x: f64, y: f64) -> Touch {
+        let (slot, at) = (Some(0).into(), (x, y).into());
+        Touch::Moved { slot, at, time: 2 }
+    }
+
+    /// Lifts a finger.
+    fn up(finger: u32) -> Touch {
+        let slot = Some(finger).into();
+        Touch::Up { slot, time: 3 }
+    }
+
+    /// Tapping an app opens it, and it looks pressed until then.
+    #[test]
+    fn fr22_a_tap_opens_the_app() {
+        let mut shell = shell();
+        assert_eq!(shell.touched(down(140.0, 80.0), true), Some(Tap::Changed));
+        assert_eq!(shell.pictures()[2].opacity, PRESSED);
+        assert_eq!(shell.touched(moved(145.0, 85.0), true), None);
+        assert_eq!(shell.touched(up(1), true), None);
+        assert_eq!(shell.touched(up(0), true), Some(Tap::Opened("two".into())));
+        assert!(shell.pictures().iter().all(|shown| shown.opacity == 1.0));
+        assert_eq!(shell.touched(up(0), true), None);
+    }
+
+    /// Nothing opens when the finger slides away, is lost, or belongs to an app that
+    /// is open or has just appeared.
+    #[test]
+    fn fr22_other_touches_open_nothing() {
+        let mut shell = shell();
+        shell.touched(down(60.0, 80.0), true);
+        assert_eq!(shell.touched(moved(60.0, 400.0), true), Some(Tap::Changed));
+        assert_eq!(shell.touched(moved(60.0, 80.0), true), None);
+        assert_eq!(shell.touched(up(0), true), None);
+
+        shell.touched(down(60.0, 80.0), true);
+        assert_eq!(shell.touched(Touch::Cancelled, true), Some(Tap::Changed));
+        assert_eq!(shell.touched(up(0), true), None);
+
+        assert_eq!(shell.touched(down(60.0, 400.0), true), None);
+        assert_eq!(shell.touched(down(60.0, 80.0), false), None);
+        assert_eq!(shell.touched(up(0), true), None);
+
+        shell.touched(down(60.0, 80.0), true);
+        assert_eq!(shell.touched(up(0), false), Some(Tap::Changed));
+    }
+
+    /// Names stay inside their app's area, centred below the tile.
+    #[test]
+    fn fr22_names_do_not_overlap() {
+        let shell = shell();
+
+        for (index, app) in shell.apps.iter().enumerate() {
+            let width = app.name.as_ref().unwrap().1;
+            assert!(width > 0 && width <= grid::cell(index).size.w * SCALE);
+        }
+
+        // Tile and name of the first app, whose area is 80 units wide and starts at 20.
+        let corners: Vec<_> = shell.pictures().iter().map(|shown| shown.corner).collect();
+        let width = shell.apps[0].name.as_ref().unwrap().1;
+        assert_eq!(corners[0], (180 - 84, 168).into());
+        assert_eq!(corners[1], (180 - width / 2, 168 + 62 * 3).into());
+    }
+
+    /// A tile is opaque and shows its letter in white.
+    #[test]
+    fn fr22_a_tile_has_a_letter() {
+        let font = std::env::var("SHEEN_TEST_FONT").unwrap();
+        let mut text = Text::load(Path::new(&font)).unwrap();
+        let letter = text.draw("W", (TILE_LETTER * SCALE) as f32, grid::TILE * SCALE);
+        let tile = tile(letter.as_ref());
+        assert!(tile.pixels.chunks(4).all(|pixel| pixel[3] == 255));
+        assert!(tile.pixels.chunks(4).any(|pixel| pixel == [255; 4]));
+        assert_eq!(tile.pixels[..4], TILE_COLOR);
     }
 
     /// The bar is drawn again when the time or the level changes, and only then.
@@ -168,18 +499,20 @@ mod tests {
     fn fr22_the_status_bar_fits_the_screen() {
         let mut shell = shell();
         shell.show("23:59".into(), "100%".into());
-        let labels = shell.labels();
-        assert_eq!(labels[0].0.x, 60);
-        assert_eq!(labels[1].0.x + shell.battery.width, 1020);
-        assert!(labels[0].0.x + shell.time.width < labels[1].0.x);
+        let pictures = shell.pictures();
+        assert_eq!(pictures[0].corner.x, 60);
+        assert_eq!(pictures[1].corner.x + shell.battery.width, 1020);
+        assert!(pictures[0].corner.x + shell.time.width < pictures[1].corner.x);
     }
 
-    /// Without a font the home screen has no texts, but works.
+    /// Without a font the home screen has no texts, but apps still have tiles.
     #[test]
     fn nfr07_the_shell_works_without_a_font() {
         let mut shell = shell();
+        let app = parse_app("one", "name = \"First\"\nexec = [\"/bin/true\"]").unwrap();
         shell.text = None;
+        shell.apps = vec![App::new(app, &mut None)];
         assert!(!shell.show("12:00".into(), "70%".into()));
-        assert!(shell.labels().is_empty());
+        assert_eq!(shell.pictures().len(), 1);
     }
 }

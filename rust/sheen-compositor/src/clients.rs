@@ -19,7 +19,7 @@ use smithay::reexports::wayland_server::backend::{ClientData, DisconnectReason};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::reexports::wayland_server::{Client, DisplayHandle};
+use smithay::reexports::wayland_server::{Client, DisplayHandle, Resource};
 use smithay::utils::{Logical, Physical, Point, Serial, Size, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{CompositorClientState, CompositorHandler, CompositorState};
@@ -57,6 +57,8 @@ pub struct Clients {
     display: DisplayHandle,
     compositor: CompositorState,
     xdg_shell: XdgShellState,
+    /// Every open window; the last one is on top.
+    windows: Vec<ToplevelSurface>,
     shm: ShmState,
     /// Buffer sharing with the GPU. The renderer decides which formats it offers.
     pub dmabuf: DmabufState,
@@ -122,6 +124,7 @@ impl Clients {
             display: display.clone(),
             compositor: CompositorState::new::<Self>(display),
             xdg_shell: XdgShellState::new::<Self>(display),
+            windows: Vec::new(),
             shm: ShmState::new::<Self>(display, []),
             dmabuf: DmabufState::new(),
             unchecked_buffers: Vec::new(),
@@ -180,7 +183,7 @@ impl Clients {
         self.display.flush_clients()
     }
 
-    /// Finds the window to show: the newest one covers all others.
+    /// Finds the window to show: the top one covers all others.
     ///
     /// # Returns
     ///
@@ -190,10 +193,28 @@ impl Clients {
             return None;
         }
 
-        self.xdg_shell
-            .toplevel_surfaces()
-            .last()
-            .map(ToplevelSurface::wl_surface)
+        self.windows.last().map(ToplevelSurface::wl_surface)
+    }
+
+    /// Brings an app to the front, if it has a window. One that is just starting has
+    /// none yet, and gets to the front when it opens one.
+    ///
+    /// # Arguments
+    ///
+    /// * `pid` - The app's process, as the launcher knows it.
+    pub fn show_app(&mut self, pid: i32) {
+        let owner = |window: &ToplevelSurface| {
+            let client = window.wl_surface().client()?;
+            Some(client.get_credentials(&self.display).ok()?.pid)
+        };
+        let found = self.windows.iter().rposition(|window| owner(window) == Some(pid));
+
+        if let Some(index) = found {
+            let window = self.windows.remove(index);
+            self.windows.push(window);
+            self.home = false;
+            self.frames.request();
+        }
     }
 
     /// Records that a frame reached the panel and tells the visible app to draw its next one.
@@ -336,10 +357,12 @@ impl XdgShellHandler for Clients {
         });
         window.send_configure();
         self.output.enter(window.wl_surface());
+        self.windows.push(window);
         self.home = false;
     }
 
-    fn toplevel_destroyed(&mut self, _window: ToplevelSurface) {
+    fn toplevel_destroyed(&mut self, window: ToplevelSurface) {
+        self.windows.retain(|other| *other != window);
         self.frames.request();
     }
 

@@ -447,6 +447,22 @@ fn fr22_a_new_window_covers_the_home_screen() {
     assert!(pair.clients.visible_window().is_some());
 }
 
+/// Tapping an app that is open already shows its window again, and only its own.
+#[test]
+fn fr22_an_open_app_returns_from_behind_the_home_screen() {
+    let (mut pair, answer) = Pair::connect(own_uid());
+    answer.unwrap();
+    pair.exchange();
+    let _window = pair.open_window();
+    pair.touch(&[down(0, 180.0, 735.0), moved(0, 180.0, 600.0)]);
+    let pid = std::process::id() as i32;
+
+    pair.clients.show_app(pid + 1);
+    assert!(pair.clients.visible_window().is_none());
+    pair.clients.show_app(pid);
+    assert!(pair.clients.visible_window().is_some());
+}
+
 /// Fingers that rest when the screen is turned off don't act on the app later.
 #[test]
 fn fr21_released_fingers_are_cancelled() {

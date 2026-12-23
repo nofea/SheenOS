@@ -1033,6 +1033,7 @@ version = "0.1.0"
 dependencies = [
  "nix",
  "parley",
+ "sheen-service-spec",
  "smithay",
  "swash",
  "tracing",
