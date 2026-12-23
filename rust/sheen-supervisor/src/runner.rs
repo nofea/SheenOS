@@ -1,8 +1,7 @@
 //! Service lifecycle: start when dependencies are met, restart by policy,
 //! stop on shutdown.
 
-use std::fs::File;
-use std::io::{self, Write};
+use std::io;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
@@ -10,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use nix::sys::signal::{kill, Signal};
 use nix::unistd::{Pid, User};
+use sheen_process::{cgroup, join_cgroup_before_exec};
 use sheen_service_spec::{RestartPolicy, ServiceSpec, UserName};
 
-use crate::cgroup;
 use crate::logbook::Logbook;
 use crate::runtime_dir;
 
@@ -411,29 +410,6 @@ fn service_command(spec: &ServiceSpec, user: &User, runtime_dir: Option<&Path>) 
     }
 
     command
-}
-
-/// Makes the child move itself into a cgroup between fork and exec, so
-/// nothing the service forks can escape it.
-///
-/// The write happens after std has dropped to the service user. That still
-/// works because, since Linux 5.16, cgroup migration checks the credentials
-/// of whoever opened `cgroup.procs`, which is the supervisor (root).
-///
-/// # Arguments
-///
-/// * `command` - The command to adjust.
-/// * `procs` - The target cgroup's `cgroup.procs`, opened for writing.
-fn join_cgroup_before_exec(command: &mut Command, procs: File) {
-    // SAFETY: the closure runs in the forked child of a multi-threaded
-    // process, so it must not allocate or take locks. It only issues one
-    // write(2) of a static buffer on an fd opened before the fork.
-    unsafe {
-        command.pre_exec(move || {
-            // Writing "0" moves the writing process itself.
-            (&procs).write_all(b"0")
-        });
-    }
 }
 
 /// Describes an exit status for the log.

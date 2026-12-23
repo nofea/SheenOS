@@ -16,6 +16,8 @@ VM_GADGET=$(dirname "$0")/vm/usb-gadget.sh
 GADGET=usr/libexec/sheen/usb-gadget.sh
 VM_SERVICE=$(dirname "$0")/vm/runtime-dir.toml
 SERVICE=etc/sheen/services/vm-runtime-dir.toml
+VM_APP=$(dirname "$0")/vm/app.toml
+APP=etc/sheen/apps/vm-app.toml
 
 # A boot takes about 7 s; this leaves room for a busy PC.
 BOOT_SECONDS=90
@@ -83,6 +85,7 @@ install_rootfs() {
     chmod u+w "$WORK/$1.ext4"
     add_file "$1" "$VM_GADGET" "$GADGET"
     add_file "$1" "$VM_SERVICE" "$SERVICE"
+    add_file "$1" "$VM_APP" "$APP"
     dd if="$WORK/$1.ext4" of="$WORK/$1.img" bs=$SECTOR seek=$SYSTEM_B_START conv=notrunc,sparse status=none
 }
 
@@ -208,7 +211,7 @@ started_by() {
     done
 }
 
-for service in udevd:udevd dhcpd:udhcpd sshd:dropbear; do
+for service in udevd:udevd launcher:sheen-launcher dhcpd:udhcpd sshd:dropbear; do
     pid=$(started_by "$supervisor" "${service#*:}")
     echo "$service: $pid"
     test "$(echo "$pid" | wc -w)" -eq 1
@@ -345,6 +348,93 @@ runtime_dir_survives_a_crash() {
     leave_stale_file || return 1
     echo "kill -9 \$(sed -n 's/^.* vm-runtime-dir: started, pid //p' /run/sheen/log | tail -n 1)" | in_vm || return 1
     within 10 runtime_dir_is_fresh
+}
+
+# An app that can't start would only be noticed when it's tapped.
+app_programs_exist() {
+    in_vm <<'VM'
+ls /etc/sheen/apps
+
+for file in /etc/sheen/apps/*.toml; do
+    program=$(sed -n 's/^exec = \["\([^"]*\)".*/\1/p' "$file")
+    echo "$file: $program"
+    test -x "$program"
+done
+VM
+}
+
+# Asks for apps as the compositor and stays connected. The answers go to a file.
+# Arguments: app IDs.
+ask_launcher() {
+    echo "su -s /bin/sh compositor -c 'exec sheen-launch $*' > /tmp/launch 2>&1 & sleep 1; cat /tmp/launch" | in_vm
+}
+
+# The app has to run as the app user only, inside the launcher's cgroup, and once.
+launcher_starts_apps() {
+    ask_launcher vm-app no-such-app ../services/sshd vm-app || return 1
+    in_vm <<'VM'
+{ read -r first; read -r unknown; read -r path; read -r second; } < /tmp/launch
+test "$first" -gt 1
+test "$first" = "$second"
+test "$unknown $path" = "0 0"
+app=$(id -u app)
+group=$(id -g app)
+grep -E '^(Uid|Gid|Groups|NoNewPrivs):' "/proc/$first/status"
+grep -qx "Uid:	$app	$app	$app	$app" "/proc/$first/status"
+grep -qx "Gid:	$group	$group	$group	$group" "/proc/$first/status"
+test -z "$(sed -n 's/^Groups:[[:space:]]*//p' "/proc/$first/status")"
+grep -qx 0::/launcher/vm-app "/proc/$first/cgroup"
+test "$(wc -l < /sys/fs/cgroup/launcher/vm-app/cgroup.procs)" -eq 2
+grep ' launcher: vm-app: ' /run/sheen/log
+grep -q ' launcher: vm-app: WAYLAND_DISPLAY=/run/services/compositor/wayland-0$' /run/sheen/log
+VM
+}
+
+apps_are_gone() {
+    in_vm <<'VM'
+cat /sys/fs/cgroup/launcher/vm-app/cgroup.procs
+grep -qx 'populated 0' /sys/fs/cgroup/launcher/vm-app/cgroup.events
+VM
+}
+
+# Losing the connection is all that the launcher notices when the compositor dies.
+apps_end_with_the_compositor() {
+    echo "kill -9 \$(pidof sheen-launch)" | in_vm || return 1
+    within 5 apps_are_gone
+}
+
+apps_end_with_the_launcher() {
+    ask_launcher vm-app || return 1
+    echo 'grep -qx "populated 1" /sys/fs/cgroup/launcher/vm-app/cgroup.events' | in_vm || return 1
+    echo "kill -9 \$(pidof sheen-launcher)" | in_vm || return 1
+    within 10 apps_are_gone
+    # The new launcher works.
+    ask_launcher vm-app | grep -E '^[1-9][0-9]*$'
+}
+
+launcher_refuses_others() {
+    in_vm <<'VM'
+ls -l /run/services/launcher
+test "$(stat -c '%a %U %G' /run/services/launcher/socket)" = "660 root compositor"
+
+for user in app nobody; do
+    if su -s /bin/sh "$user" -c 'sheen-launch vm-app' > /tmp/refused 2>&1; then
+        echo "$user could ask the launcher"
+        exit 1
+    fi
+
+    cat /tmp/refused
+    grep -q 'Permission denied' /tmp/refused
+done
+
+# Root gets past the file's permissions, but not past the launcher's own check.
+if sheen-launch vm-app; then
+    echo "root was answered"
+    exit 1
+fi
+
+grep -q ' launcher: sheen-launcher: refused process [0-9]* of user 0$' /run/sheen/log
+VM
 }
 
 # Kills the SSH listener. The session that does it survives, as it's a child.
@@ -490,6 +580,11 @@ crash_vm() {
 
     check FR-05 "a runtime directory is safe to share" runtime_dir_is_shared_safely
     check FR-05 "a runtime directory is fresh after a crash" runtime_dir_survives_a_crash
+    check "M2 9" "every app's program is there" app_programs_exist
+    check "M2 9" "the launcher starts listed apps as the app user" launcher_starts_apps
+    check "M2 14" "apps end with the compositor" apps_end_with_the_compositor
+    check "M2 16" "the launcher refuses everyone else" launcher_refuses_others
+    check FR-02 "apps end with the launcher" apps_end_with_the_launcher
     check 9 "kill dropbear" kill_sshd
     check 9 "dropbear is restarted" within 10 sshd_restarted
     check 10 "supervisor recovers from SIGTERM" supervisor_recovers TERM

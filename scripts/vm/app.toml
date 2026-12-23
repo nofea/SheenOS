@@ -1,0 +1,4 @@
+# Only in vm-test.sh's copy of the rootfs: an app that needs no display. It starts a
+# child that its own end would leave behind, and tells who it runs as.
+name = "VM app"
+exec = ["/bin/sh", "-c", "sleep 86400 & id; env; exec sleep 86400"]

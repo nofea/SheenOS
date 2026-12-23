@@ -1048,6 +1048,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheen-launcher"
+version = "0.1.0"
+dependencies = [
+ "nix",
+ "sheen-process",
+ "sheen-service-spec",
+]
+
+[[package]]
+name = "sheen-process"
+version = "0.1.0"
+
+[[package]]
 name = "sheen-service-spec"
 version = "0.1.0"
 dependencies = [
@@ -1060,6 +1073,7 @@ name = "sheen-supervisor"
 version = "0.1.0"
 dependencies = [
  "nix",
+ "sheen-process",
  "sheen-service-spec",
 ]
 

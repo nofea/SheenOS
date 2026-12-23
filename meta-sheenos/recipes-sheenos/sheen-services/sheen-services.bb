@@ -29,6 +29,8 @@ do_install() {
     install -D -m 0755 ${S}/settle-devices.sh ${D}${libexecdir}/sheen/settle-devices.sh
     install -d ${D}${sysconfdir}/sheen/services
     install -m 0644 ${SHEEN_BASE_SERVICES}/*.toml ${D}${sysconfdir}/sheen/services/
+    # Packages of apps add their files here (decision 36).
+    install -d ${D}${sysconfdir}/sheen/apps
 }
 
 FILES:${PN} = "${libexecdir}/sheen ${sysconfdir}/sheen"

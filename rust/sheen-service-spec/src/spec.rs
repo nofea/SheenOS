@@ -1,4 +1,4 @@
-//! Parsing and validation of a single service definition.
+//! Parsing and validation of a single service definition, and the rules it shares with apps.
 
 use std::fmt;
 
@@ -188,8 +188,10 @@ pub struct ServiceSpec {
 pub enum SpecError {
     /// The file is not valid TOML or has missing, extra or mistyped keys.
     Syntax(String),
-    /// A service name fails validation.
+    /// A service name or app ID fails validation.
     InvalidName(String),
+    /// An app's displayed name fails validation.
+    InvalidLabel(String),
     /// The `user` value fails validation.
     InvalidUser(String),
     /// The `runtime_dir_group` value fails validation.
@@ -217,7 +219,8 @@ impl fmt::Display for SpecError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Syntax(detail) => write!(f, "syntax error: {detail}"),
-            Self::InvalidName(name) => write!(f, "invalid service name {name:?}"),
+            Self::InvalidName(name) => write!(f, "invalid name {name:?}"),
+            Self::InvalidLabel(label) => write!(f, "invalid displayed name {label:?}"),
             Self::InvalidUser(name) => write!(f, "invalid user name {name:?}"),
             Self::InvalidGroup(name) => write!(f, "invalid group name {name:?}"),
             Self::InvalidExec(reason) => write!(f, "invalid exec: {reason}"),
@@ -291,7 +294,7 @@ pub fn parse_service(name: &str, text: &str) -> Result<ServiceSpec, SpecError> {
 /// # Errors
 ///
 /// Returns `SpecError::InvalidExec` naming the first problem.
-fn validate_exec(exec: &[String]) -> Result<(), SpecError> {
+pub(crate) fn validate_exec(exec: &[String]) -> Result<(), SpecError> {
     let Some(program) = exec.first() else {
         return Err(SpecError::InvalidExec("empty".to_owned()));
     };
@@ -313,7 +316,7 @@ fn validate_exec(exec: &[String]) -> Result<(), SpecError> {
     Ok(())
 }
 
-/// Checks the shared name rule for services, users and groups.
+/// Checks the shared name rule for services, users, groups and apps.
 ///
 /// # Arguments
 ///
@@ -323,7 +326,7 @@ fn validate_exec(exec: &[String]) -> Result<(), SpecError> {
 ///
 /// `true` if the name is 1 to 32 characters of `a-z`, `0-9` and `-`,
 /// starting with a letter.
-fn is_valid_identifier(name: &str) -> bool {
+pub(crate) fn is_valid_identifier(name: &str) -> bool {
     let starts_with_letter = name.chars().next().is_some_and(|c| c.is_ascii_lowercase());
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
 

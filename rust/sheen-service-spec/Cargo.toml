@@ -1,7 +1,7 @@
 [package]
 publish = false
 name = "sheen-service-spec"
-description = "Service definition format for the SheenOS supervisor"
+description = "Definition formats of SheenOS services and apps"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true

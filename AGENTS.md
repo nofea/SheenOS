@@ -42,8 +42,9 @@ booted). M2 (display, compositor, touch) is in progress, see roadmap.md. Install
 
 | Path | Contents |
 |------|----------|
-| `rust/` | Cargo workspace: `sheen-init` (PID 1), `sheen-service-spec` (library), `sheen-supervisor`, `sheen-compositor`, `sheen-test-app` (dev images only) |
+| `rust/` | Cargo workspace: `sheen-init` (PID 1), `sheen-supervisor`, `sheen-launcher` (starts apps), `sheen-compositor`, the libraries `sheen-service-spec` and `sheen-process`, `sheen-test-app` (dev images only) |
 | `services/base/`, `services/dev/` | TOML service files for every image, and for dev images only. `make services-check` validates them |
+| `apps/dev/` | TOML app files for the home screen, dev images only. `make apps-check` validates them |
 | `meta-sheenos/` | Yocto layer: machine `sargo`, distro `sheenos`, kernel, boot image class, images |
 | `kas/sargo.yml` | Upstream layers, pinned to commits |
 | `ci/` | Podman CI image, built from the same devenv files |
@@ -57,7 +58,7 @@ All tools come from devenv. Never install them on the host; add them to `devenv.
 
 ```sh
 devenv shell             # enter the toolchain (or prefix commands: devenv shell -- make check)
-make check               # before every commit: fmt, clippy -D warnings, tests, service files,
+make check               # before every commit: fmt, clippy -D warnings, tests, service and app files,
                          # shellcheck, actionlint, source pins, cargo-deny, gitleaks
 make ci                  # the same checks in the podman CI image, as GitHub Actions runs them
 make parse               # quick bitbake parse in kas-container

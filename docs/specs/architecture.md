@@ -53,6 +53,7 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 33 | Compositor library | smithay 0.7.1 from crates.io, default features off, with only `backend_drm`, `backend_gbm`, `desktop`, `renderer_gl` and `wayland_frontend` (plus `backend_libinput` and `backend_udev` for input, added 2026-12-23). It brings in about 85 crates, all of them in `sheen-core-crates.inc`. `cargo deny` ignores one advisory, RUSTSEC-2026-0196 (cgmath, unmaintained), and allows the ISC license. `backend_session` stays off: the compositor opens its devices itself, with access from udev rules. It has its own recipe, so PID 1's package doesn't depend on the graphics libraries | It's the newest release, and decision 6 already names smithay. Its next release drops cgmath; taking the unreleased code would mean allowing git sources. A session library would need a seat daemon. Trade-off accepted by the owner: one unmaintained maths crate until then (security.md *Accepted risks*). Chosen by the owner 2026-12-22; the feature list and the separate recipe are delegated decisions |
 | 34 | Platforms the dependency check covers | `cargo deny` checks only the crates used on the platforms we build for: `aarch64-unknown-linux-gnu` (the phone; Yocto's own name for it is `aarch64-oe-linux-gnu`) and `x86_64-unknown-linux-gnu` (the PC and CI). A new build target must be added to `[graph]` in `rust/deny.toml` | `Cargo.lock` lists crates for every platform. `slotmap` failed the license check although only web browsers use it, and the owner didn't want a license exception for a crate that is never built. Trade-off accepted by the owner: advisories and licenses of crates used only on other platforms are no longer reported. Chosen by the owner 2026-12-22. Since 2026-12-23 the license of `slotmap`, Zlib, is on the allowed list, because `foldhash` has it and is built for the phone through decision 35 |
 | 35 | Text library and font | The shell draws its texts with `parley` 0.13.0 (only the feature `std`), which places the letters, and `swash` 0.2.11 (`std` and `render`), which draws them. The font is Liberation Sans Regular 2.1.5, unmodified, from the package `liberation-sans-regular`. The shell loads this one file and never looks for other fonts. A missing or damaged font is a message in the log, and the shell runs without texts. A text is cut to 64 characters, and control characters become spaces | Owner's requirements: free to use and redistribute (NFR-09), and an unmaintained dependency isn't an option, neither directly nor through another crate. The libraries are MIT or Apache-2.0, what they pull in passes `cargo deny` without a new exception, and the font is OFL 1.1 with its license text in the image. They handle mixed-direction text, complex scripts and several fonts (tried on the PC); showing more scripts means adding fonts, and colour emoji also needs a change in `text.rs`. `cosmic-text`, chosen earlier that day, was dropped before it was committed: it needs `ttf-parser`, which is unmaintained (RUSTSEC-2026-0192). Trade-offs accepted by the owner: 42 new crates in a process that must not crash, and staying on parley 0.13.0 until Yocto's Rust reaches 1.96, which 0.14.0 needs. Chosen by the owner 2026-12-23 |
+| 36 | App list | Each app has one TOML file in `/etc/sheen/apps`, owned by root, with the name to show and the exact program to run. The file name is the app's ID. It is parsed as strictly as the service files, with the same library, and `make apps-check` validates it. The compositor reads the names, the launcher the programs | The launcher runs as root (decision 29), so it should interpret as little as possible. The files can't name a user: every app runs as the app user. Trade-off accepted by the owner: Flatpak apps come with `.desktop` files, so M8 needs an extra step to read those. Chosen by the owner 2026-12-23 over `.desktop` files for all apps |
 
 ## Components
 
@@ -66,7 +67,7 @@ flowchart TB
       SUP["sheen-supervisor"]
       subgraph Services["Supervised services (one cgroup each)"]
         UDEV["eudev (M2)"]
-        LAUNCH["app launcher (M2)"]
+        LAUNCH["sheen-launcher (M2)"]
         GAD["usb-gadget (dev)"]
         DHCP["udhcpd (dev)"]
         SSH["dropbear (dev)"]
@@ -95,10 +96,13 @@ flowchart TB
 | Component | Where | Responsibility |
 |-----------|-------|----------------|
 | `sheen-init` | `rust/sheen-init` | PID 1: early mounts, start and restart the supervisor, reap orphans, reboot and power-off. No parsing and no config, because a crash here panics the kernel |
-| `sheen-service-spec` | `rust/sheen-service-spec` | Library: typed, validated TOML service definitions and dependency ordering |
+| `sheen-service-spec` | `rust/sheen-service-spec` | Library: typed, validated TOML definitions of services and apps, and dependency ordering |
+| `sheen-process` | `rust/sheen-process` | Library: cgroups and output of child processes, for the supervisor and the launcher |
+| `sheen-launcher` | `rust/sheen-launcher` | Root service that starts listed apps as the app user when the compositor asks (decisions 29 and 36), `--check` mode for the build host |
 | `sheen-supervisor` | `rust/sheen-supervisor` | Takes a single-instance lock (`/run/sheen/supervisor.lock`), loads service files, kills what a crashed supervisor left in the services' cgroups, starts services in order, restarts by policy, cgroups, log capture, `--check` mode for the build host |
 | `boot-good` | `meta-sheenos/recipes-sheenos/sheen-boot-good`, `recipes-support/qbootctl` | Marks slot B as successfully booted after a good boot (decision 30) |
 | Service files | `services/base`, `services/dev` | One TOML file per service, validated by `make check` and installed to `/etc/sheen/services`. `base` is for every image, `dev` for dev images only; a `base` service never depends on a `dev` one |
+| App files | `apps/dev` | One TOML file per app, validated by `make check` and installed to `/etc/sheen/apps` by the app's own package |
 | `udevd`, `devices` | `services/base`, `meta-sheenos/recipes-sheenos/sheen-services` | eudev, and the run-once service that waits until all devices are set up. Services that use a device start after `devices` (decision 27) |
 | Yocto layer | `meta-sheenos/` | Machine `sargo`, distro `sheenos`, kernel, boot image class, images, packaging of the Rust workspace |
 
@@ -120,6 +124,29 @@ must not keep the screen off.
 `runtime_dir_group` is for a service that shares a socket with another account (decision 32). It takes a group name,
 checked like `user`, never a path. The directory is emptied and made again before each start, and the service doesn't start
 if that fails or the group doesn't exist. The service is not a member of the group.
+
+### App file format (stored format, versioned by the crate)
+
+```toml
+name = "Touch test"                  # shown on the home screen
+exec = ["/usr/bin/sheen-test-app"]   # the program and its arguments
+```
+The file name is the app's ID, with the same rule as a service name. Unknown keys are rejected. Limits: name 1 to 64 characters
+without control characters, `exec` and file size as for services, 256 files. A bad file is skipped with a message in the log.
+
+### How apps are started
+
+- The compositor connects to `/run/services/launcher/socket` and sends app IDs, one per line of at most 33 bytes. Each answer
+  is a line with the app's process ID, or `0` if it can't be started; the log says why.
+- The socket belongs to the compositor's group, and the launcher also checks the peer's user. It serves one connection at a time.
+- An app runs at most once. Asking for a running app returns its process ID, and the compositor brings its window to the front.
+- The app runs as `app` without other groups, in `/`, with only `PATH` and `WAYLAND_DISPLAY` in its environment, and can't
+  gain rights through setuid programs (`no_new_privs`). M5 decides what GTK apps need besides that.
+- Each app has a cgroup inside the launcher's, `/sys/fs/cgroup/launcher/<ID>`. Without one it isn't started, because it couldn't be
+  ended reliably.
+- When the compositor's connection ends, the launcher kills all apps: their windows are gone. A launcher that starts kills
+  the apps of the one before it, so a crash of either closes the open apps.
+- What an app prints goes to the log as `launcher: <ID>: ...`.
 
 ### How the compositor shows apps
 
@@ -201,7 +228,7 @@ of this section wrongly said that postmarketOS was on `boot_a`.
 ## Development and delivery
 
 ```
-devenv shell  ──► make check (fmt, clippy, tests, service files, shellcheck, actionlint, source pins, cargo-deny, gitleaks)
+devenv shell  ──► make check (fmt, clippy, tests, service and app files, shellcheck, actionlint, source pins, cargo-deny, gitleaks)
 make ci       ──► the same, inside the podman image ci/Containerfile   ◄── GitHub Actions on every push
 make build    ──► kas-container (podman) ──► build/tmp/deploy/images/sargo/{boot.img, rootfs.ext4}
 make boot-ram ──► fastboot boot (whole OS in RAM) ──► make install-b (system_b over SSH)

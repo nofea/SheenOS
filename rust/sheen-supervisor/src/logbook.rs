@@ -4,20 +4,17 @@
 //! services never interleave mid-line.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 
 use nix::time::{clock_gettime, ClockId};
+use sheen_process::for_each_line;
 
 /// Size at which the log file is rotated to `<name>.1`. Two files of this
 /// size bound the log's RAM use on tmpfs.
 const ROTATE_AT: u64 = 1024 * 1024;
-
-/// Longest line kept from a service; the rest is split into further lines,
-/// so a runaway process cannot exhaust memory.
-const MAX_LINE: u64 = 4096;
 
 /// A handle for sending lines to the log. Cheap to clone.
 #[derive(Clone)]
@@ -73,20 +70,7 @@ impl Logbook {
         let logbook = self.clone();
 
         thread::spawn(move || {
-            let mut reader = BufReader::new(pipe);
-            let mut buffer = Vec::new();
-
-            loop {
-                buffer.clear();
-
-                match reader.by_ref().take(MAX_LINE).read_until(b'\n', &mut buffer) {
-                    Ok(0) | Err(_) => return,
-                    Ok(_) => {
-                        let text = String::from_utf8_lossy(&buffer);
-                        logbook.line(&source, text.trim_end());
-                    }
-                }
-            }
+            for_each_line(pipe, |text| logbook.line(&source, text));
         });
     }
 }

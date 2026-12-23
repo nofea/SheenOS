@@ -11,4 +11,5 @@ workspace = true
 
 [dependencies]
 nix.workspace = true
+sheen-process = { path = "../sheen-process" }
 sheen-service-spec = { path = "../sheen-service-spec" }

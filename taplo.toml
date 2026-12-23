@@ -1,5 +1,5 @@
 # TOML formatting for `make fmt` / `make fmt-check`; only our own files.
-include = ["*.toml", "rust/**/*.toml", "services/**/*.toml", "kas/**/*.toml"]
+include = ["*.toml", "rust/**/*.toml", "services/**/*.toml", "apps/**/*.toml", "scripts/**/*.toml", "kas/**/*.toml"]
 exclude = [".devenv/**", "build/**", "rust/target/**"]
 
 [formatting]

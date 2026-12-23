@@ -9,8 +9,6 @@
 //! together as the one set that an image would start, and exits; `make check`
 //! runs it so a broken service file fails on the PC instead of at boot.
 
-mod cgroup;
-mod load;
 mod lock;
 mod logbook;
 mod runner;
@@ -28,7 +26,7 @@ use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal
 use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
 use nix::unistd::{getppid, Pid};
 
-use sheen_service_spec::start_order;
+use sheen_service_spec::{load_dir, parse_service, start_order};
 
 use crate::logbook::Logbook;
 use crate::runner::Runner;
@@ -93,7 +91,7 @@ fn check(dirs: &[&str]) -> ExitCode {
     let mut problems = Vec::new();
 
     for dir in dirs {
-        match load::load_dir(Path::new(dir)) {
+        match load_dir(Path::new(dir), parse_service) {
             Ok(loaded) => {
                 specs.extend(loaded.specs);
                 problems.extend(loaded.problems);
@@ -185,7 +183,7 @@ fn run() -> ExitCode {
 ///
 /// A runner, or `None` if the directory is unreadable or cannot be ordered.
 fn load_runner(logbook: &Logbook) -> Option<Runner> {
-    let loaded = match load::load_dir(Path::new(SERVICES_DIR)) {
+    let loaded = match load_dir(Path::new(SERVICES_DIR), parse_service) {
         Ok(loaded) => loaded,
         Err(error) => {
             logbook.line(SELF_NAME, &format!("cannot read {SERVICES_DIR}: {error}"));

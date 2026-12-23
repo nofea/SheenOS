@@ -1,7 +1,7 @@
-//! Service definitions for the SheenOS supervisor.
+//! Definitions of the services and apps that SheenOS runs.
 //!
-//! A service is described by one TOML file in the services directory. The
-//! file stem is the service name, so a name is written in exactly one place.
+//! Each one is described by one TOML file. The file stem is the service's name
+//! or the app's ID, so it is written in exactly one place. A service:
 //!
 //! ```toml
 //! exec = ["/usr/sbin/dropbear", "-F", "-E", "-s"]
@@ -9,9 +9,20 @@
 //! after = ["usb-gadget"]
 //! restart = "always"
 //! ```
+//!
+//! An app on the home screen (decision 36):
+//!
+//! ```toml
+//! name = "Touch test"
+//! exec = ["/usr/bin/sheen-test-app"]
+//! ```
 
+mod app;
+mod load;
 mod order;
 mod spec;
 
+pub use app::{parse_app, AppSpec};
+pub use load::{load_dir, Loaded};
 pub use order::{start_order, OrderError};
 pub use spec::{parse_service, GroupName, RestartPolicy, ServiceName, ServiceSpec, SpecError, UserName};

@@ -10,7 +10,7 @@ ROOTFS_IMG  := $(DEPLOY)/sheenos-image-dev-sargo.rootfs.ext4
 CI_IMAGE    := localhost/sheenos-ci:latest
 KAS_RUN     := KAS_CONTAINER_ENGINE=podman kas-container
 
-.PHONY: help test lint fmt fmt-check services-check script-check pins-check security check ci dev-key parse crates build vm-test boot-ram install-b flash-b
+.PHONY: help test lint fmt fmt-check services-check apps-check script-check pins-check security check ci dev-key parse crates build vm-test boot-ram install-b flash-b
 
 help:
 	@echo "test            run Rust unit tests and the boot script tests"
@@ -18,6 +18,7 @@ help:
 	@echo "fmt             format Rust and TOML files"
 	@echo "fmt-check       fail if anything is not formatted"
 	@echo "services-check  validate the service files shipped in images"
+	@echo "apps-check      validate the app files shipped in images"
 	@echo "script-check    lint shell scripts and the CI workflow"
 	@echo "pins-check      fail if an upstream source is not pinned to a commit"
 	@echo "security        dependency advisories, licenses and secret scan"
@@ -52,6 +53,9 @@ services-check:
 	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/base
 	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/base ../services/dev
 
+apps-check:
+	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-launcher -- --check ../apps/dev
+
 script-check:
 	shellcheck meta-sheenos/recipes-sheenos/*/files/*.sh ci/*.sh scripts/*.sh scripts/vm/*.sh
 	actionlint
@@ -64,7 +68,7 @@ security:
 	cd $(RUST_DIR) && cargo deny --locked check
 	gitleaks git --no-banner --redact .
 
-check: fmt-check lint test services-check script-check pins-check security
+check: fmt-check lint test services-check apps-check script-check pins-check security
 
 ci:
 	podman build --tag $(CI_IMAGE) --file ci/Containerfile .

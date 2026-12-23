@@ -1,5 +1,5 @@
-SUMMARY = "SheenOS init (PID 1) and service supervisor"
-DESCRIPTION = "Builds the in-tree Rust workspace: sheen-init and sheen-supervisor."
+SUMMARY = "SheenOS init (PID 1), service supervisor and app launcher"
+DESCRIPTION = "Builds the in-tree Rust workspace: sheen-init, sheen-supervisor and sheen-launcher."
 # TODO: choose a license for SheenOS; CLOSED only satisfies bitbake for now.
 LICENSE = "CLOSED"
 
@@ -10,7 +10,7 @@ EXTERNALSRC_BUILD = "${B}"
 
 # Not the whole workspace: the compositor has its own recipe, so PID 1 never
 # waits for the graphics libraries.
-CARGO_BUILD_FLAGS += "-p sheen-init -p sheen-supervisor"
+CARGO_BUILD_FLAGS += "-p sheen-init -p sheen-supervisor -p sheen-launcher"
 
 # Crate sources, generated with: bitbake -c update_crates sheen-core
 # (do_compile has no network access, so every crate must be fetched up front.)
@@ -20,7 +20,7 @@ require sheen-core-crates.inc
 # where sheen-init looks for the supervisor and /sbin/init points.
 do_install:append() {
     install -d ${D}${sbindir} ${D}${base_sbindir} ${D}${sysconfdir}/sheen/services
-    mv ${D}${bindir}/sheen-init ${D}${bindir}/sheen-supervisor ${D}${sbindir}/
+    mv ${D}${bindir}/sheen-init ${D}${bindir}/sheen-supervisor ${D}${bindir}/sheen-launcher ${D}${sbindir}/
     rmdir ${D}${bindir}
     ln -sf ${sbindir}/sheen-init ${D}${base_sbindir}/init
 

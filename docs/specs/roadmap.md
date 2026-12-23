@@ -115,12 +115,11 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 - [ ] Input: touch, gestures, power and volume keys (FR-21). **Touch, the swipe home, the power key and the
   volume bar work on the phone (RAM boot, 2026-12-23, testing.md);** the installed image is still to do. Host tests for gesture and key logic, M2 checks 6–8.
 - [ ] Shell: app grid and launcher, status bar, volume level (FR-22, M2 part). **The status bar is written and passes its
-  host tests and the VM test (2026-12-23); not run on the phone yet.** The grid waits for the app list's format. Host tests for layout, app list and
+  host tests and the VM test (2026-12-23); not run on the phone yet.** The app grid is next. Host tests for layout, app list and
   battery parsing, M2 checks 9–11.
 - [ ] App launcher service: starts an app from the root-owned app list as the app user, on request from the compositor
-  only (FR-22, T11, T13, decision 29). Settle in its design: the app list's format and limits, the environment apps get
-  (`WAYLAND_DISPLAY` is the socket's full path, decision 32), how it reports an app's process ID to the compositor, and how open
-  apps end when the compositor or launcher dies. Host tests for request and list parsing, M2 checks 9, 14 and 16.
+  only (FR-22, T11, T13, decisions 29 and 36; design in architecture.md *How apps are started*). **`sheen-launcher` passes
+  its host tests and the VM test (2026-12-23);** not run on the phone yet. M2 checks 9, 14 and 16.
 - [ ] Clock (owner, 2026-12-22): a make command sets the phone's time from the PC over SSH; the time zone is a build
   setting, by default `Asia/Kolkata` (owner, 2026-12-23), and must stay easy to change. The kernel reads the phone's RTC at boot, but the RTC can't be set: the device tree gives the driver no
   place to store an offset, so the clock starts in January 1970 (seen 2026-12-22). SheenOS has to store the offset in a
