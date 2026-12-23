@@ -122,7 +122,7 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   (`WAYLAND_DISPLAY` is the socket's full path, decision 32), how it reports an app's process ID to the compositor, and how open
   apps end when the compositor or launcher dies. Host tests for request and list parsing, M2 checks 9, 14 and 16.
 - [ ] Clock (owner, 2026-12-22): a make command sets the phone's time from the PC over SSH; the time zone is a build
-  setting. The kernel reads the phone's RTC at boot, but the RTC can't be set: the device tree gives the driver no
+  setting, by default `Asia/Kolkata` (owner, 2026-12-23), and must stay easy to change. The kernel reads the phone's RTC at boot, but the RTC can't be set: the device tree gives the driver no
   place to store an offset, so the clock starts in January 1970 (seen 2026-12-22). SheenOS has to store the offset in a
   root-owned file when the time is set, and apply it at boot. The RTC keeps counting across a reboot (2026-12-23); check
   a power-off first. Network time follows in M3, a time zone setting in M5 (FR-22).
