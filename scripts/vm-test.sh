@@ -243,6 +243,14 @@ grep -q ' devices: exited: code 0$' /run/sheen/log
 VM
 }
 
+# The log's first line about the compositor has to come after the devices are ready.
+compositor_waits_for_devices() {
+    in_vm <<'VM'
+grep -E ' (devices: exited|compositor: started)' /run/sheen/log
+grep -E ' (devices: exited: code 0|compositor: started, pid [0-9]+)$' /run/sheen/log | head -n 1 | grep -q ' devices: '
+VM
+}
+
 # The VM has none of the phone's devices, so this asks which driver the GPU, the
 # panel and the touchscreen would get, and loads one compressed, signed module.
 modules_usable() {
@@ -442,6 +450,7 @@ installed_vm() {
     check 11 "the log has starts, exits and service output" log_is_complete
     check 12 "developer image marker" is_dev_image
     check "M2 1" "devices are set up" within 60 devices_settled
+    check FR-03 "the compositor waits for the devices" within 20 compositor_waits_for_devices
     check "M2 1" "modules match the phone's hardware and load" modules_usable
     check "M2 17" "a missing display is reported and retried" within 20 missing_display_is_reported
     check "M2 4" "the test app starts and misses the compositor" test_app_starts

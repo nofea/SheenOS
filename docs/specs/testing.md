@@ -33,7 +33,7 @@ minute. Run it before every phone session.
 
 | VM | M1 checks it runs |
 |----|-------------------|
-| Installed: rootfs on `system_b` | 4–8, 11, 12, 13, 18 (the partition table is compared before and after). Part of M2 check 1: eudev has set up the devices, and the module tables match the phone's GPU, panel and touchscreen |
+| Installed: rootfs on `system_b` | 4–8, 11, 12, 13, 18 (the partition table is compared before and after). The compositor starts only after `devices` has succeeded (FR-03). Part of M2 check 1: eudev has set up the devices, and the module tables match the phone's GPU, panel and touchscreen |
 | Crash: the same, with processes killed | 4, 9, 10, 15, 16. Also the runtime directory (FR-05), with a small test service: what the app user and another user may do in it, and that it's fresh after a crash of the service and of the supervisor |
 | RAM: rootfs as the ramdisk | 4, 17 |
 

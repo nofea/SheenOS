@@ -155,9 +155,10 @@ impl GroupName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RestartPolicy {
-    /// Run once; used for setup tasks.
+    /// Run once; used for setup tasks. Dependents wait for it to succeed.
     Never,
-    /// Restart only after a non-zero exit or a signal.
+    /// Run until it succeeds: restart only after a non-zero exit or a signal.
+    /// Dependents wait for that success, so a daemon needs `Always` instead.
     OnFailure,
     /// Restart whenever the process exits.
     Always,

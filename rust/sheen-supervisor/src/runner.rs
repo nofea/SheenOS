@@ -201,8 +201,9 @@ impl Runner {
         }
     }
 
-    /// Checks whether every dependency of a service is ready: a long-running
-    /// dependency must be running, a run-once one must have succeeded.
+    /// Checks whether every dependency of a service is ready. An `always`
+    /// dependency must be running. Any other policy ends with a successful
+    /// exit, so the dependency must have got there.
     ///
     /// # Arguments
     ///
@@ -217,7 +218,7 @@ impl Runner {
                 .iter()
                 .find(|s| &s.spec.name == dep)
                 .is_some_and(|s| match s.state {
-                    State::Running { .. } => s.spec.restart != RestartPolicy::Never,
+                    State::Running { .. } => s.spec.restart == RestartPolicy::Always,
                     State::Finished { success } => success,
                     State::Pending | State::RestartAt(_) => false,
                 })
@@ -615,6 +616,30 @@ mod tests {
         assert!(!runner.is_due(1, now));
 
         runner.services[0].state = State::Finished { success: false };
+        assert!(!runner.is_due(1, now));
+
+        runner.services[0].state = State::Finished { success: true };
+        assert!(runner.is_due(1, now));
+    }
+
+    #[test]
+    fn fr03_retried_run_once_dependency_must_succeed_first() {
+        let mut runner = runner(
+            "retried-once",
+            vec![
+                service("setup", &["/bin/true"], &[], "on-failure"),
+                service("b", &["/bin/true"], &["setup"], "always"),
+            ],
+        );
+        let now = Instant::now();
+
+        runner.services[0].state = State::Running {
+            pid: Pid::from_raw(1),
+            started_at: now,
+        };
+        assert!(!runner.is_due(1, now));
+
+        runner.services[0].state = State::RestartAt(now + MIN_RESTART_DELAY);
         assert!(!runner.is_due(1, now));
 
         runner.services[0].state = State::Finished { success: true };
