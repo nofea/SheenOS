@@ -10,6 +10,7 @@ use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmNode, DrmSurface, NodeType};
 use smithay::backend::egl::{EGLContext, EGLDisplay};
+use smithay::backend::renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement};
 use smithay::backend::renderer::element::solid::{SolidColorBuffer, SolidColorRenderElement};
 use smithay::backend::renderer::element::surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement};
 use smithay::backend::renderer::element::{render_elements, Kind};
@@ -19,7 +20,7 @@ use smithay::output::Mode as OutputMode;
 use smithay::reexports::drm::control::{connector, crtc, Device, Mode, ModeTypeFlags};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::DisplayHandle;
-use smithay::utils::{DeviceFd, Logical, Rectangle};
+use smithay::utils::{DeviceFd, Logical, Physical, Point, Rectangle};
 use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 
 use crate::clients::{Clients, Panel, SCALE};
@@ -38,6 +39,17 @@ render_elements! {
     Element<=GlesRenderer>;
     Window=WaylandSurfaceRenderElement<GlesRenderer>,
     Bar=SolidColorRenderElement,
+    Label=MemoryRenderBufferRenderElement<GlesRenderer>,
+}
+
+/// What a frame shows, from top to bottom.
+pub struct Scene<'a> {
+    /// Where the volume bar's two parts go, if it is shown.
+    pub volume: Option<[Rectangle<i32, Logical>; 2]>,
+    /// Pictures of the home screen, with their top left corners.
+    pub labels: Vec<(Point<i32, Physical>, &'a MemoryRenderBuffer)>,
+    /// The visible app, if there is one.
+    pub window: Option<&'a WlSurface>,
 }
 
 /// Puts frames on the panel.
@@ -182,12 +194,11 @@ impl Screen {
         }
     }
 
-    /// Draws the window and hands the frame to the panel.
+    /// Draws a frame and hands the frame to the panel.
     ///
     /// # Arguments
     ///
-    /// * `window` - The surface to show, or nothing for the bare background.
-    /// * `volume` - Where the volume bar's two parts go, if it is shown.
+    /// * `scene` - What to show in front of the background.
     ///
     /// # Returns
     ///
@@ -196,22 +207,37 @@ impl Screen {
     /// # Errors
     ///
     /// If the GPU or the panel failed.
-    pub fn draw(
-        &mut self,
-        window: Option<&WlSurface>,
-        volume: Option<[Rectangle<i32, Logical>; 2]>,
-    ) -> Result<bool, Box<dyn Error>> {
+    pub fn draw(&mut self, scene: Scene) -> Result<bool, Box<dyn Error>> {
         let scale = f64::from(SCALE);
         // The first element is the one on top.
         let mut elements: Vec<Element> = Vec::new();
 
-        for ((buffer, area), color) in self.volume.iter_mut().zip(volume.iter().flatten()).zip(VOLUME_COLORS) {
+        for ((buffer, area), color) in self
+            .volume
+            .iter_mut()
+            .zip(scene.volume.iter().flatten())
+            .zip(VOLUME_COLORS)
+        {
             buffer.update(area.size, color);
             let corner = area.loc.to_physical_precise_round(scale);
             elements.push(SolidColorRenderElement::from_buffer(buffer, corner, scale, 1.0, Kind::Unspecified).into());
         }
 
-        if let Some(surface) = window {
+        for (corner, picture) in scene.labels {
+            let label = MemoryRenderBufferRenderElement::from_buffer(
+                &mut self.renderer,
+                corner.to_f64(),
+                picture,
+                None,
+                None,
+                None,
+                Kind::Unspecified,
+            )
+            .map_err(|error| format!("can't draw a text: {error}"))?;
+            elements.push(label.into());
+        }
+
+        if let Some(surface) = scene.window {
             elements.extend(render_elements_from_surface_tree::<_, Element>(
                 &mut self.renderer,
                 surface,

@@ -10,6 +10,9 @@ mod gestures;
 mod input;
 mod log;
 mod screen;
+mod shell;
+mod status;
+mod text;
 mod volume;
 
 use std::error::Error;
@@ -31,7 +34,8 @@ use smithay::wayland::socket::ListeningSocketSource;
 use crate::clients::Clients;
 use crate::input::{Input, Key};
 use crate::log::StderrLog;
-use crate::screen::{Card, Screen};
+use crate::screen::{Card, Scene, Screen};
+use crate::shell::Shell;
 use crate::volume::Volume;
 
 /// The phone has one display device, which also owns the GPU.
@@ -49,10 +53,14 @@ const UNCHANGED_FRAME: Duration = Duration::from_millis(16);
 /// How long the touchscreen may take to appear before the log says that it's missing.
 const TOUCHSCREEN_WAIT: Duration = Duration::from_secs(5);
 
+/// How often the status bar looks at the time and the battery.
+const STATUS_CHECK: Duration = Duration::from_secs(5);
+
 /// What the event loop works on.
 struct Compositor {
     clients: Clients,
     screen: Screen,
+    shell: Shell,
     volume: Volume,
     /// Set once a touchscreen was found, for the log.
     has_touchscreen: bool,
@@ -93,6 +101,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let display: Display<Clients> = Display::new()?;
     let handle = display.handle();
+    let shell = Shell::new(card.panel.pixels.w);
     let mut clients = Clients::new(&handle, card.panel, app.uid.as_raw());
     let screen = card.into_screen(&mut clients, &handle)?;
 
@@ -137,9 +146,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         TimeoutAction::Drop
     })?;
 
+    events.insert_source(Timer::from_duration(STATUS_CHECK), |_, _, compositor| {
+        compositor.refresh_status();
+        TimeoutAction::ToDuration(STATUS_CHECK)
+    })?;
+
     let mut compositor = Compositor {
         clients,
         screen,
+        shell,
         volume: Volume::default(),
         has_touchscreen,
         events,
@@ -187,9 +202,19 @@ impl Compositor {
             return Ok(());
         }
 
-        let volume = self.volume.bar(Instant::now(), self.clients.screen_size().w);
+        let window = self.clients.visible_window();
+        let scene = Scene {
+            volume: self.volume.bar(Instant::now(), self.clients.screen_size().w),
+            // The home screen shows when no app does.
+            labels: if window.is_none() {
+                self.shell.labels()
+            } else {
+                Vec::new()
+            },
+            window,
+        };
 
-        if !self.screen.draw(self.clients.visible_window(), volume)? {
+        if !self.screen.draw(scene)? {
             // The panel reports nothing for an unchanged picture. The app still needs its
             // answer, but not at once, or it would redraw without a pause.
             let timer = Timer::from_duration(UNCHANGED_FRAME);
@@ -229,7 +254,15 @@ impl Compositor {
         }
 
         self.clients.frames.set_screen(on);
+        self.refresh_status();
         eprintln!("sheen-compositor: screen {}", if on { "on" } else { "off" });
+    }
+
+    /// Updates the status bar, unless the screen is off.
+    fn refresh_status(&mut self) {
+        if self.clients.frames.screen_is_on() && self.shell.refresh() {
+            self.clients.frames.request();
+        }
     }
 
     /// Changes the volume level by one step and shows it for a moment.

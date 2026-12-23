@@ -114,7 +114,8 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   30); dev images still have to watch sshd too. Host tests for logic, M2 checks 3–5.
 - [ ] Input: touch, gestures, power and volume keys (FR-21). **Touch, the swipe home, the power key and the
   volume bar work on the phone (RAM boot, 2026-12-23, testing.md);** the installed image is still to do. Host tests for gesture and key logic, M2 checks 6–8.
-- [ ] Shell: app grid and launcher, status bar, volume level (FR-22, M2 part). Host tests for layout, app list and
+- [ ] Shell: app grid and launcher, status bar, volume level (FR-22, M2 part). **The status bar is written and passes its
+  host tests and the VM test (2026-12-23); not run on the phone yet.** The grid waits for the app list's format. Host tests for layout, app list and
   battery parsing, M2 checks 9–11.
 - [ ] App launcher service: starts an app from the root-owned app list as the app user, on request from the compositor
   only (FR-22, T11, T13, decision 29). Settle in its design: the app list's format and limits, the environment apps get

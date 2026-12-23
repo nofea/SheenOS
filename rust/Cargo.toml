@@ -1,5 +1,6 @@
 [workspace]
-resolver = "2"
+# "3" is "2", but updates skip versions that need a newer Rust than Yocto has.
+resolver = "3"
 members = ["sheen-compositor", "sheen-init", "sheen-service-spec", "sheen-supervisor", "sheen-test-app"]
 
 [workspace.package]

@@ -11,6 +11,9 @@ workspace = true
 
 [dependencies]
 nix.workspace = true
+# Text of the shell (decision 35): parley places the letters, swash draws them. Without
+# "system" it never looks for the system's fonts. parley 0.14 needs Rust 1.96.
+parley = { version = "0.13.0", default-features = false, features = ["std"] }
 # Decision 6. Default features are off: they add X11, Vulkan, a seat daemon
 # client and a windowed test backend, none of which the phone uses.
 smithay = { version = "0.7.1", default-features = false, features = [
@@ -22,6 +25,7 @@ smithay = { version = "0.7.1", default-features = false, features = [
   "renderer_gl",
   "wayland_frontend",
 ] }
+swash = { version = "0.2.11", default-features = false, features = ["std", "render"] }
 # smithay reports through it; already part of smithay's own dependencies.
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 

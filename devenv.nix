@@ -42,6 +42,9 @@
   # kas-container picks docker by default; this host and CI use podman.
   env.KAS_CONTAINER_ENGINE = "podman";
 
+  # The font that the image ships, for the compositor's tests.
+  env.SHEEN_TEST_FONT = "${pkgs.liberation_ttf}/share/fonts/truetype/LiberationSans-Regular.ttf";
+
   enterShell = ''
     echo "SheenOS dev shell: run 'make help' for the build verbs."
   '';
