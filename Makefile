@@ -13,7 +13,7 @@ KAS_RUN     := KAS_CONTAINER_ENGINE=podman kas-container
 .PHONY: help test lint fmt fmt-check services-check script-check pins-check security check ci dev-key parse crates build vm-test boot-ram install-b flash-b
 
 help:
-	@echo "test            run Rust unit tests and the boot script test"
+	@echo "test            run Rust unit tests and the boot script tests"
 	@echo "lint            clippy with warnings as errors"
 	@echo "fmt             format Rust and TOML files"
 	@echo "fmt-check       fail if anything is not formatted"
@@ -34,6 +34,7 @@ help:
 test:
 	cd $(RUST_DIR) && cargo test --workspace --locked
 	scripts/mark-boot-good-test.sh
+	scripts/settle-devices-test.sh
 
 lint:
 	cd $(RUST_DIR) && cargo clippy --workspace --all-targets --locked -- -D warnings

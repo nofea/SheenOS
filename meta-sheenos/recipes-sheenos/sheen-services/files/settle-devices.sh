@@ -22,4 +22,9 @@ done
 # Subsystems first, so their rules apply before any of their devices appear.
 udevadm trigger --type=subsystems --action=add
 udevadm trigger --type=devices --action=add
-udevadm settle --timeout=30
+
+# One device whose driver hangs must not keep the screen off, which would happen if
+# this failed: services wait for it to succeed, and every retry would hang the same way.
+if ! udevadm settle --timeout=30; then
+    echo "some devices still aren't ready after 30 s: going on without them" >&2
+fi

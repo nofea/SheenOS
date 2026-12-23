@@ -113,7 +113,8 @@ runtime_dir_group = "app"     # optional: make /run/services/<service> and let t
 The file name is the service name. Unknown keys are rejected. Limits: name ≤ 32 chars, ≤ 64 exec args,
 args ≤ 4 KiB, files ≤ 64 KiB. An `always` dependency counts as ready while it is running. A
 `never` or `on-failure` one counts as ready when it has exited successfully, so a daemon that others start after
-needs `always`.
+needs `always`. `devices` also succeeds, with a message in the log, when a device isn't ready after 30 s: one stuck driver
+must not keep the screen off.
 
 `runtime_dir_group` is for a service that shares a socket with another account (decision 32). It takes a group name,
 checked like `user`, never a path. The directory is emptied and made again before each start, and the service doesn't start
