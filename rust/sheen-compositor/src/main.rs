@@ -25,7 +25,6 @@ use smithay::backend::input::InputEvent;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
-use smithay::reexports::input::DeviceCapability;
 use smithay::reexports::wayland_server::Display;
 use smithay::wayland::socket::ListeningSocketSource;
 
@@ -88,6 +87,8 @@ fn main() -> ExitCode {
 /// Whatever went wrong, with the part it went wrong in.
 fn run() -> Result<(), Box<dyn Error>> {
     let app = User::from_name(APP_USER)?.ok_or("the app user doesn't exist")?;
+    // First, so that the log names the input devices even when the display fails.
+    let (input_events, has_touchscreen) = input::listen()?;
     let (card, card_events) = Card::open(Path::new(CARD))?;
 
     let display: Display<Clients> = Display::new()?;
@@ -118,10 +119,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     })?;
 
-    events.insert_source(input::listen()?, |event, _, compositor| {
+    events.insert_source(input_events, |event, _, compositor| {
         if let InputEvent::DeviceAdded { device } = &event {
-            eprintln!("sheen-compositor: found input device {}", device.name());
-            compositor.has_touchscreen |= device.has_capability(DeviceCapability::Touch);
+            compositor.has_touchscreen |= input::announce(device);
         }
 
         if let Some(input) = input::translate(event, compositor.clients.screen_size()) {
@@ -141,7 +141,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         clients,
         screen,
         volume: Volume::default(),
-        has_touchscreen: false,
+        has_touchscreen,
         events,
         started: Instant::now(),
         failure: None,

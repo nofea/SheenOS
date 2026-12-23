@@ -11,7 +11,8 @@ use smithay::backend::input::{
     AbsolutePositionEvent, Event, InputEvent, KeyState, KeyboardKeyEvent, TouchEvent, TouchSlot,
 };
 use smithay::backend::libinput::LibinputInputBackend;
-use smithay::reexports::input::{Libinput, LibinputInterface};
+use smithay::reexports::input::event::{DeviceEvent, EventTrait};
+use smithay::reexports::input::{Device, DeviceCapability, Event as DeviceInput, Libinput, LibinputInterface};
 use smithay::utils::{Logical, Point, Size};
 
 /// udev's name for the one group of input devices there is.
@@ -84,21 +85,48 @@ impl LibinputInterface for Devices {
     }
 }
 
-/// Starts listening to every input device, including ones that appear later.
+/// Starts listening to every input device, including ones that appear later, and
+/// logs the ones that are there.
 ///
 /// # Returns
 ///
-/// The event source. A missing device is not an error: the screen still works without it.
+/// The event source, and whether there is a touchscreen. A missing device is not an
+/// error: the screen still works without it.
 ///
 /// # Errors
 ///
 /// If udev can't be asked for the devices.
-pub fn listen() -> Result<LibinputInputBackend, Box<dyn Error>> {
+pub fn listen() -> Result<(LibinputInputBackend, bool), Box<dyn Error>> {
     let mut context = Libinput::new_with_udev(Devices);
     context
         .udev_assign_seat(SEAT)
         .map_err(|()| "can't look for input devices")?;
-    Ok(LibinputInputBackend::new(context))
+
+    // libinput has these waiting already, but the event loop would only fetch them
+    // with the first touch or key press.
+    let mut has_touchscreen = false;
+
+    for event in &mut context {
+        if let DeviceInput::Device(DeviceEvent::Added(added)) = event {
+            has_touchscreen |= announce(&added.device());
+        }
+    }
+
+    Ok((LibinputInputBackend::new(context), has_touchscreen))
+}
+
+/// Logs an input device.
+///
+/// # Arguments
+///
+/// * `device` - The device that was found.
+///
+/// # Returns
+///
+/// True if it is a touchscreen.
+pub fn announce(device: &Device) -> bool {
+    eprintln!("sheen-compositor: found input device {}", device.name());
+    device.has_capability(DeviceCapability::Touch)
 }
 
 /// Translates an event from libinput.

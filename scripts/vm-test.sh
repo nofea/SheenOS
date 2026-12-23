@@ -97,6 +97,7 @@ make_ramdisk() {
 
 # Starts a VM in the background and sets QEMU_PID. The kernel has no PCI, hence
 # the "-device" variants on the memory-mapped bus. Its command line is built in.
+# That bus is in QEMU's old mode by default, which the touchscreen's driver refuses.
 # Arguments: VM name, SSH port on the PC, further QEMU options.
 start_vm() {
     vm=$1
@@ -107,7 +108,8 @@ start_vm() {
         -nodefaults -display none -serial "file:$WORK/$vm.console" -kernel "$KERNEL" \
         -drive "if=none,id=disk,format=raw,file=$WORK/$vm.img" -device virtio-blk-device,drive=disk \
         -netdev "user,id=net,net=172.16.42.0/24,host=172.16.42.2,hostfwd=tcp:127.0.0.1:$port-172.16.42.1:22" \
-        -device virtio-net-device,netdev=net "$@" &
+        -device virtio-net-device,netdev=net \
+        -global virtio-mmio.force-legacy=false -device virtio-multitouch-device "$@" &
     QEMU_PID=$!
 }
 
@@ -272,6 +274,15 @@ grep -q ' compositor: sheen-compositor: can.t open /dev/dri/card0: No such file'
 test "$(grep -c ' compositor: started, pid ' /run/sheen/log)" -ge 2
 test -z "$(ls /run/services/compositor)"
 test "$(stat -c '%a %U %G' /run/services/compositor)" = "2750 compositor app"
+VM
+}
+
+# Nobody touches the VM's screen, and the compositor has to name it all the same.
+touchscreen_is_found() {
+    in_vm <<'VM'
+ls -l /dev/input
+grep ' found input device ' /run/sheen/log
+grep -q ' compositor: sheen-compositor: found input device .*[Tt]ouch' /run/sheen/log
 VM
 }
 
@@ -453,6 +464,7 @@ installed_vm() {
     check FR-03 "the compositor waits for the devices" within 20 compositor_waits_for_devices
     check "M2 1" "modules match the phone's hardware and load" modules_usable
     check "M2 17" "a missing display is reported and retried" within 20 missing_display_is_reported
+    check "M2 6" "the touchscreen is found without a touch" within 20 touchscreen_is_found
     check "M2 4" "the test app starts and misses the compositor" test_app_starts
     check 18 "boot-good marks the slot" within 60 boot_good_says 'exited: code 0'
     check 18 "only boot_b's flag changed" only_boot_b_marked
