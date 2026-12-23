@@ -163,6 +163,38 @@ unchanged. It doesn't replace the checks below, which need the installed image a
 - **Services and power:** `devices` finished about 0.9 s after it started, SSH stayed up, and the battery (59%, charging)
   and charger report. The kernel console setting for the VM left the phone's console as it was (M1 check 1).
 
+**First compositor run (2026-12-23):** a RAM boot of rootfs `20261222175705` (commit `cebeec7`), with slot B unchanged. The
+checks still have to pass on the installed image.
+- **Screen (owner):** plain dark blue, then the test app's green bar sweeping smoothly from left to right, then dark blue again
+  once the app was stopped.
+- **Checks 1–5:** the drivers are loaded; the compositor runs as its own user, and `card0` and the input nodes belong to
+  its group; it draws with freedreno's `FD615` at 1080 × 2220. The test app names the same renderer and ran at a steady
+  59.9 fps for about 35 s.
+- **Check 16, in part:** the app runs as `app`, which was refused `/dev/input/event*`, `/dev/dri/card0` and deleting the Wayland
+  socket. `nobody` couldn't reach the socket, and the compositor refused root. The launcher's socket doesn't exist yet.
+- **Found:** the compositor's first start failed because `card0` wasn't there yet: the supervisor didn't wait for a run-once
+  service with `on-failure` to finish. Fixed the same day (`fr03_*` host test, and a VM check that fails on that image and
+  passes on the next one).
+- **Known:** the display clock warnings while `msm` loads are the ones in architecture.md *Open items*, with the same call trace.
+
+**Input run (2026-12-23):** a RAM boot of rootfs `20261223010333` (commit `cebeec7` plus uncommitted changes), slot B unchanged.
+- **Touch (owner):** a red circle appeared wherever he touched, and followed his fingers when he dragged. The app's log has touches close
+  to all four corners, in the middle, and two fingers at once.
+- **Swipe home:** the screen went to plain dark blue, and both the app and the compositor kept running. There is no home screen
+  to see yet.
+- **Power key (owner):** the screen went fully dark and the moving app came back with the next press, three times; a tap on the dark
+  screen did nothing. No new kernel message.
+- **Volume keys (owner):** the bar near the top grew with volume up, shrank with volume down, and disappeared after about 2 seconds.
+- **Start order:** `devices` finished at 2.913 s and the compositor started at 2.928 s, at the first try.
+- **Frame rate:** 59.7–59.9 fps, except 44.5 and 33.7 in the two reports around the screen-off times. That adds up to about 3.5 s
+  without frames, against 2.7 s of screen off. The rest fits the panel taking about 0.25 s to come back each time, which wasn't measured.
+- **Clock:** the RTC kept counting across the restart into fastboot and the RAM boot (the difference from the PC's clock stayed
+  1797867321 s). A power-off is still untested.
+- **Found:** the log said "no touchscreen found" although there was one. libinput had the devices waiting, but the event loop only
+  fetched them with the first touch. Fixed the same day, not yet seen on the phone. The VM has a touchscreen now to
+  check it: that check fails without the fix and passes with it (rootfs `20261223012610`). The log also names the input devices
+  when the display fails.
+
 | # | Check | Expected | Req | Result |
 |---|-------|----------|-----|--------|
 | 1 | After boot: `lsmod` | The display and GPU (`msm`), S6E3FA7 panel, touch (`rmi_i2c`), battery, charger and RTC drivers are loaded | FR-20, FR-21 | Seen in the RAM boot 2026-12-22; installed image still to do |
@@ -170,10 +202,10 @@ unchanged. It doesn't replace the checks below, which need the installed image a
 | 3 | `dmesg \| grep -iE 'adreno\|a6xx\|zap'` and the compositor's log | No firmware load error; the log names freedreno's Adreno 615 as the GL renderer, not llvmpipe or softpipe | FR-20 | |
 | 4 | Open the test app | Its log names the same hardware renderer, and it animates smoothly | FR-20 | |
 | 5 | The display mode in the compositor's log | 1080 × 2220, the panel's native mode | FR-20 | |
-| 6 | Tap targets in all four corners and swipe across the screen | Each touch acts where the finger is | FR-21 | |
-| 7 | Press the power key twice | The screen turns off, then on again with the same content | FR-21 | |
-| 8 | Press volume up, then volume down | An on-screen level appears and moves each way | FR-21 | |
-| 9 | Tap the test app in the grid, then swipe up from the bottom edge | The app opens, then the home screen returns | FR-22 | |
+| 6 | Tap targets in all four corners and swipe across the screen | Each touch acts where the finger is | FR-21 | Seen in the RAM boot 2026-12-23; installed image still to do |
+| 7 | Press the power key twice | The screen turns off, then on again with the same content | FR-21 | Seen in the RAM boot 2026-12-23; installed image still to do |
+| 8 | Press volume up, then volume down | An on-screen level appears and moves each way | FR-21 | Seen in the RAM boot 2026-12-23; installed image still to do |
+| 9 | Tap the test app in the grid, then swipe up from the bottom edge | The app opens, then the home screen returns | FR-22 | The swipe worked in the RAM boot 2026-12-23; the grid isn't built yet |
 | 10 | Look at the bar before the clock is set, set it from the PC, then watch for two minutes | First `--:--`, then the PC's time in the built-in time zone, advancing by itself | FR-22 | |
 | 11 | Plugged in, compare the bar with the battery's `capacity` in `/sys/class/power_supply`; compare again after it has changed by at least 1% | The level matches both times, without a restart | FR-22 | |
 | 12 | Time a boot from the power key to the home screen, three times | Every run on the installed slot B meets the confirmed target (now ≤ 30 s) | NFR-02 | |
@@ -188,7 +220,7 @@ no protocol error. That was a one-off by hand, and shows that the app doesn't de
 The comparison found that our compositor didn't name the GPU, which would have left apps without it.
 
 **Starting a graphical program over SSH** (dev images). It has to run as the app user, because the compositor accepts no one
-else (decision 32). `PROGRAM` is `sheen-test-app` or any other. In the VM test it starts this way; not yet tried on the phone.
+else (decision 32). `PROGRAM` is `sheen-test-app` or any other. Works on the phone (2026-12-23). The image has no `timeout` command: stop the program with `kill`.
 
 ```sh
 ssh root@172.16.42.1 "su -s /bin/sh app -c 'WAYLAND_DISPLAY=/run/services/compositor/wayland-0 PROGRAM'"

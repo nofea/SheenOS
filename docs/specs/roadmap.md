@@ -107,12 +107,13 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 - [x] Shared directory for the Wayland socket (decision 32, FR-05): the `runtime_dir_group` setting in the supervisor, and
   the accounts `compositor` and `app`. Host tests `fr05_*` and `make vm-test`; with the real socket in M2 check 16.
 - [ ] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user
-  (FR-20, T9, T11). **Written, and its Wayland side passes host tests (2026-12-22); not run on the phone yet.** In the
-  VM, which has no display, it names the cause and is retried. Still open: `boot-good`, once it runs on the phone. A udev rule gives the display card and the input event nodes to the compositor's own group, because
+  (FR-20, T9, T11). **Draws on the panel with the GPU and shows the test app (RAM boot, 2026-12-23, testing.md).** In the
+  VM, which has no display, it names the cause and is retried. Still open: `boot-good`. A udev rule gives the display card and the input event nodes to the compositor's own group, because
   they are in two groups by default and a service gets only one. Move `boot-good` to `services/base` and
   add the compositor to the services it watches (decision
   30); dev images still have to watch sshd too. Host tests for logic, M2 checks 3–5.
-- [ ] Input: touch, gestures, power and volume keys (FR-21). Host tests for gesture and key logic, M2 checks 6–8.
+- [ ] Input: touch, gestures, power and volume keys (FR-21). **Touch, the swipe home, the power key and the
+  volume bar work on the phone (RAM boot, 2026-12-23, testing.md);** the installed image is still to do. Host tests for gesture and key logic, M2 checks 6–8.
 - [ ] Shell: app grid and launcher, status bar, volume level (FR-22, M2 part). Host tests for layout, app list and
   battery parsing, M2 checks 9–11.
 - [ ] App launcher service: starts an app from the root-owned app list as the app user, on request from the compositor
@@ -122,8 +123,8 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 - [ ] Clock (owner, 2026-12-22): a make command sets the phone's time from the PC over SSH; the time zone is a build
   setting. The kernel reads the phone's RTC at boot, but the RTC can't be set: the device tree gives the driver no
   place to store an offset, so the clock starts in January 1970 (seen 2026-12-22). SheenOS has to store the offset in a
-  root-owned file when the time is set, and apply it at boot. Check first that the RTC keeps counting across a reboot and
-  a power-off. Network time follows in M3, a time zone setting in M5 (FR-22).
+  root-owned file when the time is set, and apply it at boot. The RTC keeps counting across a reboot (2026-12-23); check
+  a power-off first. Network time follows in M3, a time zone setting in M5 (FR-22).
   M2 check 10.
 - [ ] Failure behaviour of the display stack (GPU firmware, panel or touch missing; compositor crash loop): SSH stays up
   and the log names the cause (NFR-07). M2 check 17.
@@ -131,8 +132,8 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   animates, shows where it is touched and logs the GL renderer. A touch changes the brightness of a large area, so
   a 240 fps video shows the response (NFR-08). It has its own package, and the build fails
   if an image without `SHEEN_DEV_IMAGE` contains it (`sheen-dev-only.bbclass`, tried on 2026-12-22). It follows the Wayland protocol strictly: neither it nor the compositor may be
-  adapted to a mistake of the other. **Written and in the image; not run on
-  the phone yet.** M2 checks 4 and 9.
+  adapted to a mistake of the other. **Runs on
+  the phone at 59.9 fps and shows where it is touched (RAM boots, 2026-12-23).** M2 checks 4 and 9.
 - [ ] Measure boot-to-home time and touch latency, and have the owner confirm or change both targets
   (NFR-02, NFR-08). M2 checks 12–13.
 - [ ] Touch controller recovery, only if it's needed: postmarketOS reloads the `rmi_i2c` driver after I2C errors on
