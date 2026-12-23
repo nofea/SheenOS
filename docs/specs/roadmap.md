@@ -203,5 +203,9 @@ fallback; `sheenos-image` release recipe without `sheen-dev-access`; log export 
 - [ ] Automatic fallback (FR-71): SheenOS marks slot B good (decision 30), but nothing clears that flag when the same
   build later stops booting, and slot A holds nothing bootable. Decide how the update tool and `boot-good` share this.
 
-**Requirements:** FR-12, FR-50, FR-70, FR-71, FR-72, NFR-07.
+- [ ] License texts in release images (NFR-09): the images don't have them now. Add those of the Yocto packages and of the
+  Rust crates, which Yocto doesn't see because our own recipes say `CLOSED`. Check whether the GPU firmware, a proprietary blob
+  (decision 26), may be redistributed at all.
+
+**Requirements:** FR-12, FR-50, FR-70, FR-71, FR-72, NFR-07, NFR-09.
 **Exit:** an update installs to the inactive slot; a broken update rolls back by itself; a tampered bundle is rejected.
