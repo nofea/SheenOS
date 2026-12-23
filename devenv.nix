@@ -22,7 +22,9 @@
     # Libraries that sheen-compositor and sheen-test-app link against, for their checks on the PC.
     pkgs.pkg-config
     pkgs.libgbm
+    pkgs.libinput
     pkgs.libxkbcommon
+    pkgs.udev
     pkgs.wayland
   ];
 

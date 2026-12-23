@@ -13,7 +13,7 @@ CARGO_BUILD_FLAGS += "-p sheen-compositor"
 # One Cargo.lock for the whole workspace, so one crate list (`make crates`).
 require recipes-sheenos/sheen-core/sheen-core-crates.inc
 
-DEPENDS = "libxkbcommon virtual/libgbm"
+DEPENDS = "libinput libxkbcommon udev virtual/libgbm"
 # smithay opens these at run time, so the build can't see that they are needed.
 RDEPENDS:${PN} = "libegl-mesa libgles2-mesa"
 

@@ -10,15 +10,16 @@ use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmNode, DrmSurface, NodeType};
 use smithay::backend::egl::{EGLContext, EGLDisplay};
+use smithay::backend::renderer::element::solid::{SolidColorBuffer, SolidColorRenderElement};
 use smithay::backend::renderer::element::surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement};
-use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::{render_elements, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::{Color32F, ImportDma};
 use smithay::output::Mode as OutputMode;
 use smithay::reexports::drm::control::{connector, crtc, Device, Mode, ModeTypeFlags};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::DisplayHandle;
-use smithay::utils::DeviceFd;
+use smithay::utils::{DeviceFd, Logical, Rectangle};
 use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 
 use crate::clients::{Clients, Panel, SCALE};
@@ -28,6 +29,16 @@ const BACKGROUND: Color32F = Color32F::new(0.05, 0.07, 0.12, 1.0);
 
 /// Pixel formats for the panel, best first. Windows can be see-through, the panel can't.
 const PANEL_FORMATS: [Fourcc; 2] = [Fourcc::Xrgb8888, Fourcc::Argb8888];
+
+/// Colours of the volume bar: the filled part, and the whole bar behind it.
+const VOLUME_COLORS: [Color32F; 2] = [Color32F::new(0.9, 0.93, 1.0, 1.0), Color32F::new(0.2, 0.24, 0.32, 1.0)];
+
+render_elements! {
+    /// Everything that a frame can contain.
+    Element<=GlesRenderer>;
+    Window=WaylandSurfaceRenderElement<GlesRenderer>,
+    Bar=SolidColorRenderElement,
+}
 
 /// Puts frames on the panel.
 type PanelCompositor = DrmCompositor<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
@@ -46,6 +57,9 @@ pub struct Card {
 pub struct Screen {
     renderer: GlesRenderer,
     compositor: PanelCompositor,
+    /// The volume bar's two parts. They live as long as the screen, so that
+    /// unchanged parts aren't drawn again.
+    volume: [SolidColorBuffer; 2],
     // Keeps the display device open and under our control.
     _device: DrmDevice,
 }
@@ -145,6 +159,7 @@ impl Card {
         Ok(Screen {
             renderer: self.renderer,
             compositor,
+            volume: Default::default(),
             _device: self.device,
         })
     }
@@ -172,6 +187,7 @@ impl Screen {
     /// # Arguments
     ///
     /// * `window` - The surface to show, or nothing for the bare background.
+    /// * `volume` - Where the volume bar's two parts go, if it is shown.
     ///
     /// # Returns
     ///
@@ -180,18 +196,31 @@ impl Screen {
     /// # Errors
     ///
     /// If the GPU or the panel failed.
-    pub fn draw(&mut self, window: Option<&WlSurface>) -> Result<bool, Box<dyn Error>> {
-        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = match window {
-            Some(surface) => render_elements_from_surface_tree(
+    pub fn draw(
+        &mut self,
+        window: Option<&WlSurface>,
+        volume: Option<[Rectangle<i32, Logical>; 2]>,
+    ) -> Result<bool, Box<dyn Error>> {
+        let scale = f64::from(SCALE);
+        // The first element is the one on top.
+        let mut elements: Vec<Element> = Vec::new();
+
+        for ((buffer, area), color) in self.volume.iter_mut().zip(volume.iter().flatten()).zip(VOLUME_COLORS) {
+            buffer.update(area.size, color);
+            let corner = area.loc.to_physical_precise_round(scale);
+            elements.push(SolidColorRenderElement::from_buffer(buffer, corner, scale, 1.0, Kind::Unspecified).into());
+        }
+
+        if let Some(surface) = window {
+            elements.extend(render_elements_from_surface_tree::<_, Element>(
                 &mut self.renderer,
                 surface,
                 (0, 0),
-                f64::from(SCALE),
+                scale,
                 1.0,
                 Kind::Unspecified,
-            ),
-            None => Vec::new(),
-        };
+            ));
+        }
 
         // Without flags the GPU draws everything and no window goes straight to the display hardware.
         let frame = self
@@ -207,6 +236,18 @@ impl Screen {
             .queue_frame(())
             .map_err(|error| format!("can't show a frame: {error}"))?;
         Ok(true)
+    }
+
+    /// Turns the panel off. The next frame turns it on again.
+    ///
+    /// # Errors
+    ///
+    /// If the panel failed.
+    pub fn turn_off(&mut self) -> Result<(), Box<dyn Error>> {
+        self.compositor
+            .clear()
+            .map_err(|error| format!("can't turn the panel off: {error}"))?;
+        Ok(())
     }
 
     /// Frees the previous frame's buffer once the panel shows the new one.

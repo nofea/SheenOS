@@ -6,8 +6,11 @@
 
 mod clients;
 mod frames;
+mod gestures;
+mod input;
 mod log;
 mod screen;
+mod volume;
 
 use std::error::Error;
 use std::fs::{set_permissions, Permissions};
@@ -18,15 +21,19 @@ use std::time::{Duration, Instant};
 
 use nix::unistd::User;
 use smithay::backend::drm::DrmEvent;
+use smithay::backend::input::InputEvent;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
+use smithay::reexports::input::DeviceCapability;
 use smithay::reexports::wayland_server::Display;
 use smithay::wayland::socket::ListeningSocketSource;
 
 use crate::clients::Clients;
+use crate::input::{Input, Key};
 use crate::log::StderrLog;
 use crate::screen::{Card, Screen};
+use crate::volume::Volume;
 
 /// The phone has one display device, which also owns the GPU.
 const CARD: &str = "/dev/dri/card0";
@@ -40,10 +47,16 @@ const APP_USER: &str = "app";
 /// How long an app waits for its next frame when it changed nothing: about one at 60 Hz.
 const UNCHANGED_FRAME: Duration = Duration::from_millis(16);
 
+/// How long the touchscreen may take to appear before the log says that it's missing.
+const TOUCHSCREEN_WAIT: Duration = Duration::from_secs(5);
+
 /// What the event loop works on.
 struct Compositor {
     clients: Clients,
     screen: Screen,
+    volume: Volume,
+    /// Set once a touchscreen was found, for the log.
+    has_touchscreen: bool,
     events: LoopHandle<'static, Compositor>,
     started: Instant,
     /// Set when the display failed; ends the event loop.
@@ -105,9 +118,30 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     })?;
 
+    events.insert_source(input::listen()?, |event, _, compositor| {
+        if let InputEvent::DeviceAdded { device } = &event {
+            eprintln!("sheen-compositor: found input device {}", device.name());
+            compositor.has_touchscreen |= device.has_capability(DeviceCapability::Touch);
+        }
+
+        if let Some(input) = input::translate(event, compositor.clients.screen_size()) {
+            compositor.handle(input);
+        }
+    })?;
+
+    events.insert_source(Timer::from_duration(TOUCHSCREEN_WAIT), |_, _, compositor| {
+        if !compositor.has_touchscreen {
+            eprintln!("sheen-compositor: no touchscreen found; the screen still works");
+        }
+
+        TimeoutAction::Drop
+    })?;
+
     let mut compositor = Compositor {
         clients,
         screen,
+        volume: Volume::default(),
+        has_touchscreen: false,
         events,
         started: Instant::now(),
         failure: None,
@@ -153,7 +187,9 @@ impl Compositor {
             return Ok(());
         }
 
-        if !self.screen.draw(self.clients.visible_window())? {
+        let volume = self.volume.bar(Instant::now(), self.clients.screen_size().w);
+
+        if !self.screen.draw(self.clients.visible_window(), volume)? {
             // The panel reports nothing for an unchanged picture. The app still needs its
             // answer, but not at once, or it would redraw without a pause.
             let timer = Timer::from_duration(UNCHANGED_FRAME);
@@ -164,6 +200,58 @@ impl Compositor {
         }
 
         Ok(())
+    }
+
+    /// Acts on a button or a touch. While the screen is off, only the power button does anything.
+    ///
+    /// # Arguments
+    ///
+    /// * `input` - What the user did.
+    fn handle(&mut self, input: Input) {
+        match input {
+            Input::Pressed(Key::Power) => self.toggle_screen(),
+            _ if !self.clients.frames.screen_is_on() => {}
+            Input::Pressed(key) => self.change_volume(key == Key::VolumeUp),
+            Input::Touched(touch) => self.clients.touched(touch),
+        }
+    }
+
+    /// Turns the screen off, or on again with the same picture.
+    fn toggle_screen(&mut self) {
+        let on = !self.clients.frames.screen_is_on();
+
+        if !on {
+            self.clients.release_fingers();
+
+            if let Err(error) = self.screen.turn_off() {
+                self.failure = Some(error);
+            }
+        }
+
+        self.clients.frames.set_screen(on);
+        eprintln!("sheen-compositor: screen {}", if on { "on" } else { "off" });
+    }
+
+    /// Changes the volume level by one step and shows it for a moment.
+    ///
+    /// # Arguments
+    ///
+    /// * `louder` - The direction.
+    fn change_volume(&mut self, louder: bool) {
+        self.volume.press(louder, Instant::now());
+        self.clients.frames.request();
+
+        // Draws again when the bar is due to disappear. After a later press this one
+        // changes nothing, because that press has its own.
+        let timer = Timer::from_duration(volume::SHOWN_FOR);
+        let hidden = self.events.insert_source(timer, |_, _, compositor: &mut Compositor| {
+            compositor.clients.frames.request();
+            TimeoutAction::Drop
+        });
+
+        if let Err(error) = hidden {
+            self.failure = Some(error.error.into());
+        }
     }
 
     /// Handles the panel's report that it shows the last frame.

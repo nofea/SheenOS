@@ -1,7 +1,13 @@
 //! Runs [`Clients`] with a real Wayland client over a socket pair.
 
+use std::fs::File;
+use std::os::fd::AsFd;
+
+use nix::sys::memfd::{memfd_create, MFdFlags};
 use smithay::reexports::wayland_server::Display;
-use wayland_client::protocol::{wl_compositor, wl_output, wl_registry, wl_surface};
+use wayland_client::protocol::{
+    wl_buffer, wl_compositor, wl_output, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch,
+};
 use wayland_client::{delegate_noop, Connection as Link, Dispatch, EventQueue, QueueHandle};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
@@ -15,6 +21,10 @@ struct App {
     scale: Option<i32>,
     window_size: Option<(i32, i32)>,
     states: Vec<u8>,
+    /// What the client was told about fingers, as text.
+    touches: Vec<String>,
+    /// The surface of the window that was opened last.
+    surface: Option<wl_surface::WlSurface>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for App {
@@ -65,6 +75,22 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for App {
     }
 }
 
+impl Dispatch<wl_touch::WlTouch, ()> for App {
+    fn event(app: &mut Self, _: &wl_touch::WlTouch, event: wl_touch::Event, _: &(), _: &Link, _: &QueueHandle<Self>) {
+        match event {
+            wl_touch::Event::Down { id, x, y, .. } => app.touches.push(format!("down {id} {x} {y}")),
+            wl_touch::Event::Motion { id, x, y, .. } => app.touches.push(format!("move {id} {x} {y}")),
+            wl_touch::Event::Up { id, .. } => app.touches.push(format!("up {id}")),
+            wl_touch::Event::Cancel => app.touches.push("cancel".into()),
+            _ => {}
+        }
+    }
+}
+
+delegate_noop!(App: ignore wl_seat::WlSeat);
+delegate_noop!(App: ignore wl_shm::WlShm);
+delegate_noop!(App: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(App: ignore wl_buffer::WlBuffer);
 delegate_noop!(App: ignore wl_compositor::WlCompositor);
 delegate_noop!(App: ignore wl_surface::WlSurface);
 delegate_noop!(App: ignore xdg_wm_base::XdgWmBase);
@@ -153,8 +179,53 @@ impl Pair {
         let shell = self.bind::<xdg_wm_base::XdgWmBase>(3);
         let window = shell.get_xdg_surface(&surface, &queue, ()).get_toplevel(&queue, ());
         surface.commit();
+        self.app.surface = Some(surface);
         self.exchange();
         window
+    }
+
+    /// Opens a window that has a picture, because only such a window can be touched.
+    ///
+    /// # Returns
+    ///
+    /// The objects that keep the window open and touches arriving.
+    fn open_touchable_window(&mut self) -> (xdg_toplevel::XdgToplevel, wl_touch::WlTouch) {
+        let queue = self.queue.handle();
+        let seat = self.bind::<wl_seat::WlSeat>(7);
+        self.exchange();
+        let touch = seat.get_touch(&queue, ());
+        let window = self.open_window();
+
+        let picture = tempfile();
+        picture.set_len(360 * 740 * 4).unwrap();
+        let pool = self
+            .bind::<wl_shm::WlShm>(1)
+            .create_pool(picture.as_fd(), 360 * 740 * 4, &queue, ());
+        let buffer = pool.create_buffer(0, 360, 740, 360 * 4, wl_shm::Format::Xrgb8888, &queue, ());
+        let surface = self.app.surface.as_ref().unwrap();
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        self.exchange();
+        (window, touch)
+    }
+
+    /// Sends touches to the compositor and lets the client answer.
+    ///
+    /// # Arguments
+    ///
+    /// * `touches` - What the fingers do, one event per frame.
+    ///
+    /// # Returns
+    ///
+    /// What the client was told since the last call.
+    fn touch(&mut self, touches: &[Touch]) -> Vec<String> {
+        for touch in touches {
+            self.clients.touched(*touch);
+            self.clients.touched(Touch::Frame);
+        }
+
+        self.exchange();
+        std::mem::take(&mut self.app.touches)
     }
 }
 
@@ -168,6 +239,67 @@ fn sargo_panel() -> Panel {
         pixels: (1080, 2220).into(),
         millimetres: (62, 128).into(),
         refresh: 60_000,
+    }
+}
+
+/// Makes a file in memory, for a picture shared with the compositor.
+///
+/// # Returns
+///
+/// The empty file.
+fn tempfile() -> File {
+    memfd_create(c"picture", MFdFlags::empty()).unwrap().into()
+}
+
+/// Puts a finger on the screen.
+///
+/// # Arguments
+///
+/// * `id` - Which finger.
+/// * `x`, `y` - Where, in layout units.
+///
+/// # Returns
+///
+/// The event.
+fn down(id: u32, x: f64, y: f64) -> Touch {
+    Touch::Down {
+        slot: Some(id).into(),
+        at: (x, y).into(),
+        time: 1,
+    }
+}
+
+/// Moves a finger.
+///
+/// # Arguments
+///
+/// * `id` - Which finger.
+/// * `x`, `y` - Where to, in layout units.
+///
+/// # Returns
+///
+/// The event.
+fn moved(id: u32, x: f64, y: f64) -> Touch {
+    Touch::Moved {
+        slot: Some(id).into(),
+        at: (x, y).into(),
+        time: 2,
+    }
+}
+
+/// Lifts a finger.
+///
+/// # Arguments
+///
+/// * `id` - Which finger.
+///
+/// # Returns
+///
+/// The event.
+fn up(id: u32) -> Touch {
+    Touch::Up {
+        slot: Some(id).into(),
+        time: 3,
     }
 }
 
@@ -194,6 +326,7 @@ fn t11_clients_are_offered_no_privileged_protocol() {
         [
             "wl_compositor",
             "wl_output",
+            "wl_seat",
             "wl_shm",
             "wl_subcompositor",
             "xdg_wm_base"
@@ -262,4 +395,68 @@ fn fr20_the_newest_window_is_visible() {
     second.destroy();
     pair.exchange();
     assert_eq!(pair.clients.visible_window().cloned(), below);
+}
+
+/// The app learns where each finger is, with a new number for each one.
+#[test]
+fn fr21_touches_reach_the_visible_window() {
+    let (mut pair, answer) = Pair::connect(own_uid());
+    answer.unwrap();
+    pair.exchange();
+    let _window = pair.open_touchable_window();
+
+    let told = pair.touch(&[
+        down(0, 10.0, 20.0),
+        down(1, 350.0, 700.0),
+        moved(0, 15.0, 25.0),
+        up(1),
+        up(0),
+    ]);
+    assert_eq!(told, ["down 0 10 20", "down 1 350 700", "move 0 15 25", "up 1", "up 0"]);
+}
+
+/// A swipe from the bottom edge shows the home screen. The app never sees that
+/// finger, loses the others, even ones that rest, and gets no touches afterwards.
+#[test]
+fn fr22_the_swipe_home_takes_the_touches_away() {
+    let (mut pair, answer) = Pair::connect(own_uid());
+    answer.unwrap();
+    pair.exchange();
+    let _window = pair.open_touchable_window();
+
+    assert_eq!(pair.touch(&[down(0, 10.0, 20.0)]), ["down 0 10 20"]);
+    let told = pair.touch(&[down(1, 180.0, 735.0), moved(1, 180.0, 600.0)]);
+    assert_eq!(told, ["move 0 10 20", "cancel"]);
+    assert!(pair.clients.visible_window().is_none());
+
+    let told = pair.touch(&[moved(0, 30.0, 30.0), up(0), up(1), down(0, 50.0, 50.0), up(0)]);
+    assert!(told.is_empty(), "{told:?}");
+}
+
+/// An app that opens a window leaves the home screen.
+#[test]
+fn fr22_a_new_window_covers_the_home_screen() {
+    let (mut pair, answer) = Pair::connect(own_uid());
+    answer.unwrap();
+    pair.exchange();
+    let _first = pair.open_window();
+    pair.touch(&[down(0, 180.0, 735.0), moved(0, 180.0, 600.0)]);
+    assert!(pair.clients.visible_window().is_none());
+
+    let _second = pair.open_window();
+    assert!(pair.clients.visible_window().is_some());
+}
+
+/// Fingers that rest when the screen is turned off don't act on the app later.
+#[test]
+fn fr21_released_fingers_are_cancelled() {
+    let (mut pair, answer) = Pair::connect(own_uid());
+    answer.unwrap();
+    pair.exchange();
+    let _window = pair.open_touchable_window();
+
+    pair.touch(&[down(0, 10.0, 20.0)]);
+    pair.clients.release_fingers();
+    assert_eq!(pair.touch(&[up(0)]), ["move 0 10 20", "cancel"]);
+    assert_eq!(pair.touch(&[down(0, 1.0, 2.0)]), ["down 0 1 2"]);
 }
