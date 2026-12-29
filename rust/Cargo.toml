@@ -10,6 +10,7 @@ members = [
   "sheen-service-spec",
   "sheen-supervisor",
   "sheen-test-app",
+  "sheen-verify",
 ]
 
 [workspace.package]

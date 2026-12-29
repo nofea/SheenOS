@@ -1,0 +1,13 @@
+[package]
+publish = false
+name = "sheen-verify"
+description = "Finds what was changed on an installed system; developer images only"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nix.workspace = true

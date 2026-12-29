@@ -8,7 +8,7 @@ SRC_URI = " \
 "
 S = "${UNPACKDIR}"
 
-RDEPENDS:${PN} = "busybox busybox-udhcpd dropbear sheen-core"
+RDEPENDS:${PN} = "busybox busybox-udhcpd dropbear sheen-core sheen-verify"
 
 # Public key file for root's authorized_keys, from the builder's environment.
 SHEEN_DEV_AUTHORIZED_KEYS ??= ""

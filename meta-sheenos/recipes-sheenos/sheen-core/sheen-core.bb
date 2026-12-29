@@ -11,7 +11,7 @@ EXTERNALSRC_BUILD = "${B}"
 
 # Not the whole workspace: the compositor has its own recipe, so PID 1 never
 # waits for the graphics libraries.
-CARGO_BUILD_FLAGS += "-p sheen-init -p sheen-supervisor -p sheen-launcher -p sheen-data"
+CARGO_BUILD_FLAGS += "-p sheen-init -p sheen-supervisor -p sheen-launcher -p sheen-data -p sheen-verify"
 
 # Crate sources, generated with: bitbake -c update_crates sheen-core
 # (do_compile has no network access, so every crate must be fetched up front.)
@@ -31,6 +31,11 @@ do_install:append() {
 }
 
 FILES:${PN} += "${base_sbindir}/init ${sysconfdir}/sheen /data"
+
+# Only `make verify-phone` needs it, and that boots a developer image from RAM.
+PACKAGES =+ "sheen-verify"
+SUMMARY:sheen-verify = "Finds what was changed on an installed system"
+FILES:sheen-verify = "${sbindir}/sheen-verify"
 
 # sheen-data runs them.
 RDEPENDS:${PN} = "cryptsetup e2fsprogs-mke2fs"

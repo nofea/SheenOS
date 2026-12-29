@@ -80,7 +80,7 @@ if [ "$1 $2" = "sh -s" ]; then
 else
     echo "$*" | fake > "$WORK/command"
     echo "$*" >> "$WORK/commands"
-    sh "$WORK/command"
+    sh "$WORK/command" || exit
 fi
 
 if [ -e "$WORK/phone/unstable" ]; then date +%N | dd of="$WORK/phone/dev/mmcblk0" bs=1 seek=600 conv=notrunc 2>/dev/null; fi
@@ -233,6 +233,100 @@ expect "EFS check: skips them" 0 "the EFS data is unchanged" "$SCRIPTS/check-efs
 
 rm -r "$WORK/phone/sys/class/block/mmcblk0p42"
 expect "EFS check: a partition is missing" 1 "no fsc" "$SCRIPTS/check-efs.sh"
+
+# --- Verification ------------------------------------------------------------
+
+# Stands in for the mounts and the comparison, which take a real system (make vm-test).
+# It checks that the script and the image arrive unchanged.
+fake_system() {
+    cat > "$WORK/bin/mktemp" <<'EOF'
+#!/bin/sh
+case ${2:-} in
+    /tmp/verify.*) mkdir "$WORK/on-phone"; echo "$WORK/on-phone" ;;
+    *) exec /usr/bin/env -i PATH="${PATH#*:}" mktemp "$@" ;;
+esac
+EOF
+    # shellcheck disable=SC2016 # expanded when it runs
+    printf '#!/bin/sh\necho "$*" >> "$WORK/mounts"\n' > "$WORK/bin/mount"
+    printf '#!/bin/sh\n' > "$WORK/bin/umount"
+    # shellcheck disable=SC2016 # expanded when it runs
+    printf '#!/bin/sh\ncmp "$WORK/on-phone/kept.ext4" "$WORK/set/%s.rootfs.ext4" && test ! -e "$WORK/phone/changed"\n' \
+        "$NAME" > "$WORK/bin/sheen-verify"
+    chmod +x "$WORK/bin/"*
+}
+
+# Sets the slot flags of boot_a and boot_b on the fake phone. Arguments: two octal values.
+set_flags() {
+    # shellcheck disable=SC2059 # the format is the byte
+    printf "\\$1" | dd of="$WORK/phone/dev/mmcblk0" bs=1 seek=2614 conv=notrunc 2>/dev/null
+    # shellcheck disable=SC2059 # the format is the byte
+    printf "\\$2" | dd of="$WORK/phone/dev/mmcblk0" bs=1 seek=2742 conv=notrunc 2>/dev/null
+}
+
+# Makes a phone in a RAM boot whose slot B holds the kept images, with a saved copy.
+installed_phone() {
+    new_phone
+    # Entries 13 and 14 of the table, with their names in UTF-16.
+    printf 'b\0o\0o\0t\0_\0a\0' | dd of="$WORK/phone/dev/mmcblk0" bs=1 seek=2616 conv=notrunc 2>/dev/null
+    printf 'b\0o\0o\0t\0_\0b\0' | dd of="$WORK/phone/dev/mmcblk0" bs=1 seek=2744 conv=notrunc 2>/dev/null
+    set_flags 032 127
+    "$SCRIPTS/save-phone.sh" system > /dev/null
+    dd if="$WORK/set/$NAME-boot.img" of="$WORK/phone/dev/mmcblk0p14" conv=notrunc 2>/dev/null
+    rm -f "$WORK/commands" "$WORK/mounts"
+}
+
+mkdir "$WORK/set"
+head -c 8192 /dev/urandom > "$WORK/set/$NAME-boot.img"
+echo ramboot > "$WORK/set/$NAME-ramboot.img"
+head -c 100000 /dev/urandom > "$WORK/set/$NAME.rootfs.ext4"
+(cd "$WORK/set" && sha256sum -- *.img *.ext4 > SHA256SUMS)
+fake_system
+
+installed_phone
+expect "verify: unchanged" 0 "The installed system is unchanged" "$SCRIPTS/verify-phone.sh" "$WORK/set"
+test "$(cut -d ' ' -f 1-4 "$WORK/mounts" | tr '\n' ' ')" \
+    = "-t ext4 -o ro,loop,nosuid,nodev,noexec -t ext4 -o ro,noload,nosuid,nodev,noexec " || fail "verify: something is mounted writable"
+
+if grep -E 'of=/dev|mkfs|flash|reboot' "$WORK/commands"; then
+    fail "verify: a command that writes was sent"
+fi
+
+# A slot flag that the bootloader or boot-good changed is fine.
+set_flags 032 27
+expect "verify: other slot flags" 0 "is unchanged" "$SCRIPTS/verify-phone.sh" "$WORK/set"
+
+set_flags 036 123
+expect "verify: slot A is active" 1 "the active slot isn't B" "$SCRIPTS/verify-phone.sh" "$WORK/set"
+grep -qF "Don't type the passphrase" "$WORK/output" || fail "verify: no warning"
+
+installed_phone
+printf X | dd of="$WORK/phone/dev/mmcblk0" bs=1 seek=1500 conv=notrunc 2>/dev/null
+expect "verify: the table changed" 1 "DIFFERENT: the partition table" "$SCRIPTS/verify-phone.sh" "$WORK/set"
+grep -qF "don't restart" "$WORK/output" || fail "verify: wrong advice for a changed table"
+
+installed_phone
+flip_byte "$WORK/phone/dev/mmcblk0p13" 2000000
+expect "verify: boot_a changed" 1 "DIFFERENT: boot_a" "$SCRIPTS/verify-phone.sh" "$WORK/set"
+
+installed_phone
+flip_byte "$WORK/phone/dev/mmcblk0p14" 8191
+expect "verify: boot_b changed" 1 "DIFFERENT: boot_b" "$SCRIPTS/verify-phone.sh" "$WORK/set"
+
+installed_phone
+: > "$WORK/phone/changed"
+expect "verify: a file changed" 1 "DIFFERENT: system_b" "$SCRIPTS/verify-phone.sh" "$WORK/set"
+
+installed_phone
+echo 259:61 > "$WORK/phone/root"
+expect "verify: the installed system runs" 1 "boot with 'make boot-ram'" "$SCRIPTS/verify-phone.sh" "$WORK/set"
+
+installed_phone
+echo >> "$WORK/set/$NAME.rootfs.ext4"
+expect "verify: damaged kept images" 1 "isn't a complete set" "$SCRIPTS/verify-phone.sh" "$WORK/set"
+rm "$WORK/bin/mktemp" "$WORK/bin/mount" "$WORK/bin/umount" "$WORK/bin/sheen-verify"
+
+new_phone
+expect "verify: nothing saved" 1 "isn't a complete set" "$SCRIPTS/verify-phone.sh" "$WORK/set"
 
 # --- Tables ------------------------------------------------------------------
 
