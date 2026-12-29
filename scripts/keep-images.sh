@@ -18,6 +18,12 @@ case $timestamp in
     '' | *[!0-9]*) echo "no timestamp in the name of the rootfs image: '$target'" >&2; exit 1 ;;
 esac
 
+# `make check-flaws` writes the name of the image that passed (decision 45).
+if [ "$(cat "$DEPLOY/$NAME.flaws-passed" 2>/dev/null)" != "$target" ]; then
+    echo "$target hasn't passed the check for known flaws: see 'make check-flaws'" >&2
+    exit 1
+fi
+
 if [ -e "$KEPT/$timestamp" ]; then
     echo "$KEPT/$timestamp already exists" >&2
     exit 1

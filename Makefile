@@ -7,10 +7,11 @@ DEPLOY      := build/tmp/deploy/images/sargo
 BOOT_IMG    := $(DEPLOY)/sheenos-image-dev-sargo-boot.img
 RAMBOOT_IMG := $(DEPLOY)/sheenos-image-dev-sargo-ramboot.img
 ROOTFS_IMG  := $(DEPLOY)/sheenos-image-dev-sargo.rootfs.ext4
+FLAWS       := $(DEPLOY)/sheenos-image-dev-sargo.flaws
 CI_IMAGE    := localhost/sheenos-ci:latest
 KAS_RUN     := KAS_CONTAINER_ENGINE=podman kas-container
 
-.PHONY: help test lint fmt fmt-check services-check apps-check script-check pins-check security check ci dev-key parse crates build vm-test boot-ram install-b flash-b set-clock keep-images save-phone save-tables check-efs
+.PHONY: help test lint fmt fmt-check services-check apps-check script-check pins-check security check ci dev-key parse crates build check-flaws vm-test boot-ram install-b flash-b set-clock keep-images save-phone save-tables check-efs
 
 help:
 	@echo "test            run Rust unit tests and the boot script tests"
@@ -27,6 +28,7 @@ help:
 	@echo "parse           parse all Yocto recipes in kas-container (fast)"
 	@echo "crates          regenerate the Rust crate list for the sheen-core recipe"
 	@echo "build           build the phone image in kas-container (long)"
+	@echo "check-flaws     check the built image for known flaws with the newest databases; part of build"
 	@echo "vm-test         boot the built image in QEMU and run the checks that need no phone"
 	@echo "keep-images     copy the built images to a folder of their own, right after vm-test"
 	@echo "save-phone      copy slot B, boot_a, the EFS data and the partition tables to this PC; only reads (phone running boot-ram)"
@@ -43,6 +45,8 @@ test:
 	scripts/settle-devices-test.sh
 	scripts/clock-test.sh
 	scripts/phone-copies-test.sh
+	scripts/check-flaws-test.sh
+	scripts/update-flaw-data-test.sh
 
 lint:
 	cd $(RUST_DIR) && cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -96,6 +100,15 @@ crates:
 
 build: dev-key
 	$(KAS_RUN) --repo-rw build $(KAS_FILE)
+	$(MAKE) check-flaws
+
+# keep-images refuses an image whose name isn't in the "-passed" file (decision 45).
+check-flaws:
+	echo unchecked > $(FLAWS)-passed
+	scripts/update-flaw-data.sh build/flaw-data
+	$(KAS_RUN) shell $(KAS_FILE) -c /repo/scripts/scan-flaws.sh
+	scripts/check-flaws.sh $(FLAWS).json meta-sheenos/conf/known-flaws.toml build/flaw-data/cvelist
+	basename "$$(readlink $(ROOTFS_IMG))" > $(FLAWS)-passed
 
 # QEMU comes from its own devenv profile, which CI doesn't build (decision 31).
 vm-test:

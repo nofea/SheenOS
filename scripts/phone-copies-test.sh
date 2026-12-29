@@ -51,6 +51,11 @@ head -c 1024 /dev/zero > "$WORK/deploy/$NAME-boot.img"
 echo ramboot > "$WORK/deploy/$NAME-ramboot.img"
 echo rootfs > "$WORK/deploy/$NAME.rootfs-20261229055209.ext4"
 ln -s "$NAME.rootfs-20261229055209.ext4" "$WORK/deploy/$NAME.rootfs.ext4"
+expect "an image that wasn't checked for known flaws" 1 "known flaws" "$SCRIPTS/keep-images.sh" "$WORK/deploy"
+echo "$NAME.rootfs-20261228000000.ext4" > "$WORK/deploy/$NAME.flaws-passed"
+expect "an image after one that passed" 1 "known flaws" "$SCRIPTS/keep-images.sh" "$WORK/deploy"
+test ! -e "$KEPT" || fail "an image that wasn't checked: something was kept"
+echo "$NAME.rootfs-20261229055209.ext4" > "$WORK/deploy/$NAME.flaws-passed"
 expect "keep images" 0 "DEPLOY=$KEPT/20261229055209" "$SCRIPTS/keep-images.sh" "$WORK/deploy"
 
 if [ "$(cat "$KEPT/20261229055209/$NAME.rootfs.ext4")" != rootfs ] || [ -L "$KEPT/20261229055209/$NAME.rootfs.ext4" ]; then

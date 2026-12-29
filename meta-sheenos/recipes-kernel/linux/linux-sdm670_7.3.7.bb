@@ -30,6 +30,35 @@ EXTRA_OEMAKE += "INSTALL_MOD_STRIP=1"
 # rootfs. The phone boots it from boot_b.
 RRECOMMENDS:${KERNEL_PACKAGE_NAME}-base = ""
 
+# The check for known flaws (decision 45) leaves out flaws in files that aren't compiled,
+# which it learns from the debug information. The modules lose theirs before they are
+# packaged (INSTALL_MOD_STRIP), so all of the Wi-Fi and modem code would count as not
+# compiled, and its flaws would be hidden. This adds the sources of every module from the
+# build folder, where they still have it.
+SPDX_INCLUDE_COMPILED_SOURCES = "1"
+PACKAGEFUNCS += "add_module_sources"
+
+def module_sources(module, d):
+    """Returns a module's path and the source files named in its debug information."""
+    import oe.package
+
+    return module, oe.package.source_info(module, d)
+
+python add_module_sources() {
+    import pathlib
+    import oe.package
+    import oe.utils
+
+    image = oe.package.read_debugsources_info(d)
+    modules = [str(path) for path in pathlib.Path(d.getVar("B")).rglob("*.ko")]
+
+    if not image or not modules:
+        bb.fatal("no debug information of the kernel image or its modules: the check for known flaws needs both")
+
+    found = oe.utils.multiprocess_launch(module_sources, modules, d, extraargs=(d,))
+    oe.package.save_debugsources_info(list(image.items()) + found, d)
+}
+
 KCONFIG_MODE = "alldefconfig"
 KMETA_AUDIT = "0"
 COMPATIBLE_MACHINE = "sargo"

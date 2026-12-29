@@ -1,0 +1,17 @@
+# What `make check-flaws` needs to know about the image (decision 45). An image with a
+# flaw above the limits, without an exception here, can't be kept or installed.
+
+kernel = "linux-sdm670"
+
+# Packages that handle radio or network data. Their limit is 7.0 instead of 9.0. A
+# package that starts to do that has to be added here; a name that isn't in the image
+# fails the check.
+network_packages = ["busybox", "dropbear", "glibc"]
+
+# An exception names one flaw in one package, with the reason and the date it was made:
+#
+# [[exception]]
+# cve = "CVE-2026-12345"
+# package = "busybox"
+# reason = "The program it is in isn't built"
+# date = "2026-12-29"
