@@ -1,0 +1,31 @@
+# The firewall (FR-36, T15, decision 42). Loaded as one step, also when it replaces itself.
+# Whatever isn't allowed here is dropped, on every interface and for IPv4 and IPv6.
+
+table inet sheen
+delete table inet sheen
+
+table inet sheen {
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        iifname "lo" accept
+
+        # Developer images allow the USB cable here.
+        include "/etc/sheen/firewall.d/*.nft"
+
+        # Answers to what the phone started.
+        ct state established,related accept
+
+        # Addresses: DHCP, and the messages with which IPv6 finds routers and neighbours.
+        # Those come from the same network, which the hop limit proves.
+        meta nfproto ipv4 udp sport 67 udp dport 68 accept
+        ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+        icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept
+
+        counter comment "dropped"
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+}

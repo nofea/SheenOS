@@ -1,0 +1,9 @@
+# Loads the firewall's rules (decision 42). Everything that connects to a network but USB
+# starts after this one, so it doesn't start at all without the rules. Runs as root with
+# only the right to change the network.
+exec = ["/usr/sbin/nft", "--file", "/etc/sheen/firewall.nft"]
+user = "root"
+after = ["devices"]
+restart = "on-failure"
+capabilities = ["net_admin"]
+write_paths = []

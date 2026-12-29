@@ -4,6 +4,7 @@ LICENSE = "CLOSED"
 
 SRC_URI = " \
     file://usb-gadget.sh \
+    file://usb.nft \
     file://udhcpd-usb0.conf \
 "
 S = "${UNPACKDIR}"
@@ -30,6 +31,7 @@ do_install() {
 
     install -D -m 0755 ${S}/usb-gadget.sh ${D}${libexecdir}/sheen/usb-gadget.sh
     install -D -m 0644 ${S}/udhcpd-usb0.conf ${D}${sysconfdir}/sheen/udhcpd-usb0.conf
+    install -D -m 0644 ${S}/usb.nft ${D}${sysconfdir}/sheen/firewall.d/usb.nft
     install -d ${D}${sysconfdir}/sheen/services
     install -m 0644 ${SHEEN_DEV_SERVICES}/*.toml ${D}${sysconfdir}/sheen/services/
     install -D -m 0600 "${SHEEN_DEV_AUTHORIZED_KEYS}" ${D}${ROOT_HOME}/.ssh/authorized_keys

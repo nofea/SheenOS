@@ -5,7 +5,7 @@
 # Set to "1" only in developer images.
 SHEEN_DEV_IMAGE ?= "0"
 
-SHEEN_DEV_ONLY_PACKAGES = "dropbear sheen-dev-access sheen-test-app sheen-verify"
+SHEEN_DEV_ONLY_PACKAGES = "dbus-tools dropbear sheen-dev-access sheen-test-app sheen-verify"
 
 ROOTFS_POSTPROCESS_COMMAND += "sheen_refuse_dev_packages"
 

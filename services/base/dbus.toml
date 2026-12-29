@@ -1,0 +1,5 @@
+# The system bus (decision 38). It reads only our rules, and starts no programs.
+exec = ["/usr/bin/dbus-daemon", "--config-file=/etc/sheen/dbus.conf", "--nofork", "--nopidfile", "--nosyslog"]
+user = "messagebus"
+after = ["bus-dir"]
+restart = "always"

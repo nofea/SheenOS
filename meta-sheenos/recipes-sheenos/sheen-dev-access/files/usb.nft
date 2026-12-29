@@ -1,0 +1,2 @@
+# Developer images only: the PC on the USB cable may connect (FR-11).
+iifname "usb0" accept

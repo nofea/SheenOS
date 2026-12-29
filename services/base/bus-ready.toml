@@ -1,0 +1,5 @@
+# Ends once the bus takes connections. Services that use the bus start after this one.
+exec = ["/bin/sh", "/usr/libexec/sheen/bus-ready.sh"]
+user = "messagebus"
+after = ["dbus"]
+restart = "on-failure"

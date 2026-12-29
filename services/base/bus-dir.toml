@@ -1,0 +1,7 @@
+# Makes the folder for the bus's socket (decision 38). Runs as root because it gives the
+# folder to the bus's account.
+exec = ["/bin/sh", "/usr/libexec/sheen/bus-dir.sh"]
+user = "root"
+restart = "on-failure"
+capabilities = ["chown"]
+write_paths = ["/run"]
