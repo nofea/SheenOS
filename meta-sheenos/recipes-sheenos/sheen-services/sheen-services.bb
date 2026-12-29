@@ -5,7 +5,7 @@ LICENSE = "CLOSED"
 
 inherit useradd
 
-SRC_URI = "file://settle-devices.sh"
+SRC_URI = "file://clock.sh file://settle-devices.sh"
 S = "${UNPACKDIR}"
 
 RDEPENDS:${PN} = "busybox eudev sheen-boot-good sheen-compositor sheen-core"
@@ -26,7 +26,8 @@ USERADD_PARAM:${PN} = " \
 "
 
 do_install() {
-    install -D -m 0755 ${S}/settle-devices.sh ${D}${libexecdir}/sheen/settle-devices.sh
+    install -d ${D}${libexecdir}/sheen
+    install -m 0755 ${S}/clock.sh ${S}/settle-devices.sh ${D}${libexecdir}/sheen/
     install -d ${D}${sysconfdir}/sheen/services
     install -m 0644 ${SHEEN_BASE_SERVICES}/*.toml ${D}${sysconfdir}/sheen/services/
     # Packages of apps add their files here (decision 36).

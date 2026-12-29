@@ -10,7 +10,7 @@ ROOTFS_IMG  := $(DEPLOY)/sheenos-image-dev-sargo.rootfs.ext4
 CI_IMAGE    := localhost/sheenos-ci:latest
 KAS_RUN     := KAS_CONTAINER_ENGINE=podman kas-container
 
-.PHONY: help test lint fmt fmt-check services-check apps-check script-check pins-check security check ci dev-key parse crates build vm-test boot-ram install-b flash-b
+.PHONY: help test lint fmt fmt-check services-check apps-check script-check pins-check security check ci dev-key parse crates build vm-test boot-ram install-b flash-b set-clock
 
 help:
 	@echo "test            run Rust unit tests and the boot script tests"
@@ -31,11 +31,13 @@ help:
 	@echo "boot-ram        boot the whole OS once from RAM; writes nothing (phone in fastboot)"
 	@echo "install-b       write the rootfs to system_b over SSH (phone running boot-ram)"
 	@echo "flash-b         flash boot_b, switch to slot B and reboot (phone in fastboot, after install-b)"
+	@echo "set-clock       set the phone's time from this PC over SSH; needed again after install-b"
 
 test:
 	cd $(RUST_DIR) && cargo test --workspace --locked
 	scripts/mark-boot-good-test.sh
 	scripts/settle-devices-test.sh
+	scripts/clock-test.sh
 
 lint:
 	cd $(RUST_DIR) && cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -106,3 +108,7 @@ flash-b:
 	fastboot flash boot_b $(BOOT_IMG)
 	fastboot set_active b
 	fastboot reboot
+
+# The phone keeps the time across reboots, but not across a new rootfs (decision 37).
+set-clock:
+	ssh root@172.16.42.1 "sh /usr/libexec/sheen/clock.sh set $$(date +%s)"

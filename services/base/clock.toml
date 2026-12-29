@@ -1,0 +1,7 @@
+# Sets the clock at boot from the RTC and the time stored by `make set-clock`
+# (decision 37). Runs as root because only root may set the clock. Starts after
+# the RTC's driver is loaded.
+exec = ["/bin/sh", "/usr/libexec/sheen/clock.sh", "restore"]
+user = "root"
+after = ["devices"]
+restart = "never"
