@@ -13,7 +13,6 @@ IMAGE_INSTALL = " \
     base-passwd \
     busybox \
     netbase \
-    sheen-boot-good \
     sheen-core \
     sheen-dev-access \
     sheen-services \

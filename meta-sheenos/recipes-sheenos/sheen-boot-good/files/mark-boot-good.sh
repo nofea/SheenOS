@@ -2,20 +2,37 @@
 # Marks slot B as successfully booted, once this boot has proven itself good
 # (decision 30). Without it the bootloader gives up on the slot after about
 # three boots and stops in fastboot. Good means: the root filesystem is system_b,
-# and every service named on the command line kept running for 30 seconds.
-# Usage: mark-boot-good.sh SERVICE...
+# and every watched service kept running for 30 seconds. A service that is missing,
+# or whose file is broken, doesn't run, so the slot stays unmarked. The ones after
+# --dev are watched in developer images only: release images don't have them.
+# Usage: mark-boot-good.sh SERVICE... [--dev SERVICE...]
 set -eu
 
 # Only the host test sets these; services start with an empty environment.
 SYS=${SYS:-/sys}
 PROC=${PROC:-/proc}
 LINKS=${LINKS:-/run/sheen/boot-slot}
+DEV_IMAGE=${DEV_IMAGE:-/etc/sheen/dev-image}
 WATCH_SECONDS=30
 
-if [ $# -eq 0 ]; then
-    echo "usage: mark-boot-good.sh SERVICE..." >&2
+watched=""
+
+for service in "$@"; do
+    if [ "$service" != --dev ]; then
+        watched="$watched $service"
+    elif [ ! -e "$DEV_IMAGE" ]; then
+        break
+    fi
+done
+
+if [ -z "$watched" ]; then
+    echo "usage: mark-boot-good.sh SERVICE... [--dev SERVICE...]" >&2
     exit 1
 fi
+
+# Service names contain no spaces or wildcards.
+# shellcheck disable=SC2086
+set -- $watched
 
 # Prints the kernel name of the one partition with the given GPT name.
 # Arguments: GPT partition name.
@@ -61,6 +78,8 @@ if [ "$(mountpoint -d /)" != "$(cat "$SYS/class/block/$system_b/dev")" ]; then
     exit 0
 fi
 
+echo "watching for $WATCH_SECONDS s: $*"
+
 # A service that restarts gets a new PID, so the same PIDs before and after mean
 # that none of them crashed in between.
 before=$(service_processes "$@")
@@ -90,9 +109,15 @@ mkdir -p "$LINKS"
 ln -s "/dev/$boot_a" "$LINKS/boot_a"
 ln -s "/dev/$boot_b" "$LINKS/boot_b"
 
-# Writes nothing when the slot is already marked. A failure here still exits
-# with success, because a failure exit makes the supervisor try again, and a
-# partition table that won't take the flag must not be rewritten in a loop.
+# Tells a mark that this boot makes from one that was there before.
+if qbootctl -n b | grep -q "is marked successful"; then
+    echo "slot b was already marked successful"
+    exit 0
+fi
+
+# A failure here still exits with success, because a failure exit makes the
+# supervisor try again, and a partition table that won't take the flag must not be
+# rewritten in a loop.
 if ! qbootctl -m b || ! qbootctl -n b | grep -q "is marked successful"; then
     echo "slot b could not be marked successful; not trying again until the next boot" >&2
 fi
