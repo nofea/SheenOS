@@ -1,0 +1,9 @@
+# Opens the encrypted data partition with the passphrase from the shell, and mounts it at
+# /data (decision 44). Ends with success then, so services that need saved data start
+# after it. Runs as root because it opens a disk and mounts. In a RAM boot /data is empty
+# and in RAM.
+exec = ["/usr/sbin/sheen-data"]
+user = "root"
+after = ["devices"]
+restart = "on-failure"
+runtime_dir_group = "compositor"

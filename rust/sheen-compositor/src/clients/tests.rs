@@ -463,6 +463,36 @@ fn fr22_an_open_app_returns_from_behind_the_home_screen() {
     assert!(pair.clients.visible_window().is_some());
 }
 
+/// While the passphrase prompt is open, no app is drawn or gets a touch, not even one
+/// that opens a window then. The swipe home does nothing.
+#[test]
+fn t19_a_covered_app_gets_no_input() {
+    let (mut pair, answer) = Pair::connect(own_uid());
+    answer.unwrap();
+    pair.exchange();
+    let _window = pair.open_touchable_window();
+    assert_eq!(pair.touch(&[down(0, 10.0, 20.0)]), ["down 0 10 20"]);
+
+    pair.clients.cover(true);
+    let told = pair.touch(&[moved(0, 30.0, 30.0), up(0), down(1, 50.0, 50.0)]);
+    assert_eq!(told, ["move 0 10 20", "cancel"]);
+    assert!(pair.clients.visible_window().is_none());
+
+    let _second = pair.open_window();
+    assert!(pair.clients.visible_window().is_none());
+    let told = pair.touch(&[
+        moved(1, 60.0, 60.0),
+        up(1),
+        down(0, 180.0, 735.0),
+        moved(0, 180.0, 600.0),
+    ]);
+    assert!(told.is_empty(), "{told:?}");
+
+    // The newest window shows again, not the home screen.
+    pair.clients.cover(false);
+    assert!(pair.clients.visible_window().is_some());
+}
+
 /// Fingers that rest when the screen is turned off don't act on the app later.
 #[test]
 fn fr21_released_fingers_are_cancelled() {

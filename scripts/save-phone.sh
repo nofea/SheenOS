@@ -14,29 +14,12 @@ SAVED=${SAVED:-$HOME/.local/share/sheenos/phone}
 # shellcheck source=scripts/phone-lib.sh
 . "$(dirname "$0")/phone-lib.sh"
 
-# The Pixel 3a's eMMC. Another size means another device or a wrong reading.
-DISK_SECTORS=122142720
-# The first 34 sectors hold the table, the last 33 its backup.
-BACKUP_START=$((DISK_SECTORS - 33))
-
 case $MODE in
     # Every RAM boot has a new host key; the installed system keeps its own.
     system) phone=phone_unchecked; names="boot_b system_b boot_a $EFS_PARTITIONS" ;;
     tables) phone=phone_checked; names=boot_b ;;
     *) echo "usage: save-phone.sh system|tables" >&2; exit 1 ;;
 esac
-
-# Reads a part of the phone's disk twice and stops if the copies differ.
-# Arguments: first sector, number of sectors, file name.
-save_table() {
-    for copy in "$3" again; do
-        "$phone" "dd if=/dev/mmcblk0 bs=512 skip=$1 count=$2 2>/dev/null" > "$copy"
-        test "$(stat -c %s "$copy")" -eq $(($2 * 512)) || stop "$3 is incomplete"
-    done
-
-    cmp "$3" again || stop "two readings of $3 differ"
-    rm again
-}
 
 # Saves a whole partition and compares its checksum with one made on the phone.
 # Arguments: kernel name, number of sectors, file name.
@@ -49,10 +32,7 @@ save_partition() {
     test "${expected%% *}" = "${actual%% *}" || stop "$3 differs from the phone's /dev/$1"
 }
 
-disk_sectors=$("$phone" "cat /sys/class/block/mmcblk0/size")
-must_be_number "$disk_sectors"
-test "$disk_sectors" -eq "$DISK_SECTORS" || stop "the disk has $disk_sectors sectors, not $DISK_SECTORS"
-
+check_disk "$phone"
 # shellcheck disable=SC2086 # several names
 partitions=$(find_partitions "$phone" $names)
 
@@ -70,8 +50,7 @@ folder=$SAVED/$(date +%Y%m%d-%H%M%S)-$MODE
 mkdir "$folder.unfinished"
 cd "$folder.unfinished"
 
-save_table 0 34 gpt-primary.bin
-save_table "$BACKUP_START" 33 gpt-backup.bin
+save_tables "$phone"
 
 if [ "$MODE" = system ]; then
     sectors=$(echo "$partitions" | awk '{ sum += $3 } END { printf "%d", sum }')

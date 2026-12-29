@@ -11,7 +11,7 @@ FLAWS       := $(DEPLOY)/sheenos-image-dev-sargo.flaws
 CI_IMAGE    := localhost/sheenos-ci:latest
 KAS_RUN     := KAS_CONTAINER_ENGINE=podman kas-container
 
-.PHONY: help test lint fmt fmt-check services-check apps-check script-check pins-check security check ci dev-key parse crates build check-flaws vm-test boot-ram install-b flash-b set-clock keep-images save-phone save-tables check-efs
+.PHONY: help test lint fmt fmt-check services-check apps-check script-check pins-check security check ci dev-key parse crates build check-flaws vm-test boot-ram install-b flash-b set-clock keep-images save-phone save-tables check-efs setup-data
 
 help:
 	@echo "test            run Rust unit tests and the boot script tests"
@@ -34,6 +34,7 @@ help:
 	@echo "save-phone      copy slot B, boot_a, the EFS data and the partition tables to this PC; only reads (phone running boot-ram)"
 	@echo "save-tables     copy only the partition tables; only reads (phone running the installed system)"
 	@echo "check-efs       compare the modem's EFS data with the first copy; only reads"
+	@echo "setup-data      erase and encrypt the phone's data partition; asks first (phone running the installed system)"
 	@echo "boot-ram        boot the whole OS once from RAM; writes nothing (phone in fastboot)"
 	@echo "install-b       write the rootfs to system_b over SSH (phone running boot-ram)"
 	@echo "flash-b         flash boot_b, switch to slot B and reboot (phone in fastboot, after install-b)"
@@ -127,6 +128,9 @@ save-tables:
 
 check-efs:
 	scripts/check-efs.sh
+
+setup-data:
+	scripts/setup-data.sh
 
 # The bootloader refuses to flash system_b (a retrofit dynamic partition), so
 # the rootfs is installed from a RAM-booted system instead (decision 23).

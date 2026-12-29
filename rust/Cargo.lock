@@ -1033,12 +1033,21 @@ version = "0.1.0"
 dependencies = [
  "nix",
  "parley",
+ "sheen-data",
  "sheen-service-spec",
  "smithay",
  "swash",
  "tracing",
  "wayland-client",
  "wayland-protocols",
+]
+
+[[package]]
+name = "sheen-data"
+version = "0.1.0"
+dependencies = [
+ "nix",
+ "sheen-process",
 ]
 
 [[package]]
@@ -1060,6 +1069,9 @@ dependencies = [
 [[package]]
 name = "sheen-process"
 version = "0.1.0"
+dependencies = [
+ "nix",
+]
 
 [[package]]
 name = "sheen-service-spec"
@@ -1084,6 +1096,7 @@ version = "0.1.0"
 dependencies = [
  "glow",
  "khronos-egl",
+ "sheen-data",
  "wayland-client",
  "wayland-egl",
  "wayland-protocols",

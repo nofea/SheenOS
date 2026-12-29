@@ -1,4 +1,4 @@
-SUMMARY = "Wayland test app, and a tool that asks the launcher for apps"
+SUMMARY = "Wayland test app, and tools that stand in for the shell"
 DESCRIPTION = "Developer images only; sheen-dev-only.bbclass fails any other image that contains it."
 LICENSE = "CLOSED"
 

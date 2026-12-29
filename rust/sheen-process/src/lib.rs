@@ -1,6 +1,7 @@
 //! What the supervisor and the app launcher share about the processes they start.
 
 pub mod cgroup;
+pub mod socket;
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};

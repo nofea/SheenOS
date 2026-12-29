@@ -1,7 +1,10 @@
-//! What the status bar says: the time and the battery level.
+//! What the shell reads from the system: the time, the battery level, and whether the
+//! data is open.
 
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use sheen_data::{State, STATE_PATH};
 
 /// The fuel gauge's level in percent.
 const BATTERY: &str = "/sys/class/power_supply/qcom-battery/capacity";
@@ -33,6 +36,15 @@ pub fn time() -> String {
 /// The level with a percent sign, or `--%` if the battery doesn't report one.
 pub fn battery() -> String {
     battery_text(&fs::read_to_string(BATTERY).unwrap_or_default())
+}
+
+/// Reads what the `data` service reports.
+///
+/// # Returns
+///
+/// The state, or nothing as long as the service hasn't written one.
+pub fn data() -> Option<State> {
+    State::parse(&fs::read_to_string(STATE_PATH).ok()?)
 }
 
 /// Converts a time to the phone's time zone, `/etc/localtime`.

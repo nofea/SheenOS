@@ -6,11 +6,13 @@ use sheen_service_spec::{load_dir, parse_app, AppSpec, APPS_DIR};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::input::TouchSlot;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Physical, Point, Transform};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Transform};
 
 use crate::clients::SCALE;
 use crate::grid;
 use crate::input::Touch;
+use crate::prompt::Prompt;
+use crate::prompt_view::PromptView;
 use crate::status;
 use crate::text::{Picture, Text};
 
@@ -26,6 +28,10 @@ const SIDE: i32 = 20;
 
 /// Distance of the status bar's texts from the top of the screen, in layout units.
 const TOP: i32 = 8;
+
+/// Left edge, top, width and height of the place in the status bar that opens the
+/// passphrase prompt, in layout units. It is larger than its text, to be easy to hit.
+const OFFER: [i32; 4] = [120, 0, 120, 44];
 
 /// Height of the letters of an app's name in layout units.
 const NAME_LETTERS: i32 = 12;
@@ -77,6 +83,8 @@ pub enum Tap {
     Changed,
     /// The app with this ID was tapped.
     Opened(String),
+    /// The status bar's offer to unlock the data was tapped.
+    Prompt,
 }
 
 /// The home screen.
@@ -85,6 +93,11 @@ pub struct Shell {
     text: Option<Text>,
     time: Label,
     battery: Label,
+    /// Says that the data isn't open, in the middle of the status bar.
+    offer: Label,
+    /// The passphrase prompt. Call `prompt_changed` after changing it.
+    pub prompt: Prompt,
+    prompt_view: PromptView,
     apps: Vec<App>,
     /// The finger that presses an app, and the app's place.
     pressed: Option<(TouchSlot, usize)>,
@@ -99,21 +112,40 @@ impl Label {
     ///
     /// * `drawer` - Draws the letters.
     /// * `text` - The new text.
+    /// * `letters` - Height of the letters in layout units.
     /// * `max_width` - Pixels that it may take.
     ///
     /// # Returns
     ///
     /// True if it differs from the old one.
-    fn set(&mut self, drawer: &mut Text, text: String, max_width: i32) -> bool {
+    pub fn set(&mut self, drawer: &mut Text, text: String, letters: i32, max_width: i32) -> bool {
         if self.text == text {
             return false;
         }
 
-        let picture = drawer.draw(&text, (LETTERS * SCALE) as f32, max_width);
+        let picture = drawer.draw(&text, (letters * SCALE) as f32, max_width);
         self.width = picture.as_ref().map_or(0, |picture| picture.size.0);
         self.picture = picture.as_ref().map(buffer);
         self.text = text;
         true
+    }
+
+    /// Places the text.
+    ///
+    /// # Arguments
+    ///
+    /// * `middle` - Pixels from the left to the middle of the text.
+    /// * `top` - Pixels from the top.
+    ///
+    /// # Returns
+    ///
+    /// The picture and its place, or nothing if the text is empty.
+    pub fn centred(&self, middle: i32, top: i32) -> Option<Shown<'_>> {
+        Some(Shown {
+            corner: (middle - self.width / 2, top).into(),
+            picture: self.picture.as_ref()?,
+            opacity: 1.0,
+        })
     }
 }
 
@@ -137,6 +169,9 @@ impl Shell {
             text,
             time: Label::default(),
             battery: Label::default(),
+            offer: Label::default(),
+            prompt: Prompt::new(),
+            prompt_view: PromptView::default(),
             apps,
             pressed: None,
             width,
@@ -169,10 +204,20 @@ impl Shell {
             return false;
         };
 
-        // Half of the screen each, so they can't overlap.
-        let max_width = self.width / 2 - SIDE * SCALE;
-        let time_changed = self.time.set(drawer, time, max_width);
-        self.battery.set(drawer, battery, max_width) || time_changed
+        // A third of the screen each, so they can't overlap.
+        let max_width = self.width / 3 - SIDE * SCALE;
+        let time_changed = self.time.set(drawer, time, LETTERS, max_width);
+        self.battery.set(drawer, battery, LETTERS, max_width) || time_changed
+    }
+
+    /// Draws the prompt, and what the status bar says about it, as they are now.
+    pub fn prompt_changed(&mut self) {
+        self.prompt_view.update(&self.prompt, &mut self.text, self.width);
+
+        if let Some(drawer) = &mut self.text {
+            let max_width = OFFER[2] * SCALE;
+            self.offer.set(drawer, self.prompt.offer().into(), LETTERS, max_width);
+        }
     }
 
     /// Handles a touch.
@@ -188,7 +233,9 @@ impl Shell {
     pub fn touched(&mut self, touch: Touch, at_home: bool) -> Option<Tap> {
         match (touch, self.pressed) {
             // A second finger is ignored; the first one decides.
-            (Touch::Down { slot, at, .. }, None) if at_home => {
+            (Touch::Down { at, .. }, None) if at_home && self.is_offer(at) => Some(Tap::Prompt),
+            // The prompt has to come before the first app (FR-51).
+            (Touch::Down { slot, at, .. }, None) if at_home && self.prompt.is_ready() => {
                 self.pressed = Some((slot, grid::hit(at, self.apps.len())?));
                 Some(Tap::Changed)
             }
@@ -218,12 +265,27 @@ impl Shell {
         }
     }
 
+    /// Checks whether a finger is on the status bar's offer to unlock the data.
+    ///
+    /// # Arguments
+    ///
+    /// * `at` - Where the finger is.
+    ///
+    /// # Returns
+    ///
+    /// True if there is an offer and the finger is on it.
+    fn is_offer(&self, at: Point<f64, Logical>) -> bool {
+        let [x, y, width, height] = OFFER.map(f64::from);
+        let area = Rectangle::<f64, Logical>::new((x, y).into(), (width, height).into());
+        !self.prompt.offer().is_empty() && area.contains(at)
+    }
+
     /// Forgets the finger that presses an app, without opening it.
     pub fn release_finger(&mut self) {
         self.pressed = None;
     }
 
-    /// Lists the pictures to draw: the status bar and the apps.
+    /// Lists the pictures to draw: the status bar, and the prompt or the apps.
     ///
     /// # Returns
     ///
@@ -240,6 +302,13 @@ impl Shell {
                 })
             })
             .collect();
+
+        if self.prompt.is_open() {
+            pictures.extend(self.prompt_view.pictures(self.width));
+            return pictures;
+        }
+
+        pictures.extend(self.offer.centred(self.width / 2, TOP * SCALE));
 
         for (index, app) in self.apps.iter().enumerate() {
             let cell = grid::cell(index);
@@ -305,27 +374,13 @@ impl App {
 /// The tile.
 fn tile(letter: Option<&Picture>) -> Picture {
     let side = grid::TILE * SCALE;
-    let mut pixels = TILE_COLOR.repeat((side * side) as usize);
+    let mut tile = Picture::plain((side, side), TILE_COLOR);
 
     if let Some(letter) = letter {
-        let (width, height) = letter.size;
-        let (left, top) = ((side - width) / 2, (side - height) / 2);
-
-        for (index, source) in letter.pixels.as_chunks::<4>().0.iter().enumerate() {
-            let (x, y) = (left + index as i32 % width, top + index as i32 / width);
-            let start = ((y * side + x) * 4) as usize;
-            let covered = 255 - u32::from(source[3]);
-
-            for (below, above) in pixels[start..start + 4].iter_mut().zip(source) {
-                *below = above + (u32::from(*below) * covered / 255) as u8;
-            }
-        }
+        tile.put(letter, ((side - letter.size.0) / 2, (side - letter.size.1) / 2));
     }
 
-    Picture {
-        pixels,
-        size: (side, side),
-    }
+    tile
 }
 
 /// Prepares a picture for the renderer.
@@ -337,7 +392,7 @@ fn tile(letter: Option<&Picture>) -> Picture {
 /// # Returns
 ///
 /// A copy that the GPU loads when it is first drawn.
-fn buffer(picture: &Picture) -> MemoryRenderBuffer {
+pub fn buffer(picture: &Picture) -> MemoryRenderBuffer {
     MemoryRenderBuffer::from_slice(
         &picture.pixels,
         Fourcc::Argb8888,
@@ -383,6 +438,8 @@ pub fn installed_apps() -> Vec<AppSpec> {
 
 #[cfg(test)]
 mod tests {
+    use sheen_data::State;
+
     use super::*;
 
     /// Makes a home screen as wide as the phone's, with two apps and the font from devenv.
@@ -392,10 +449,15 @@ mod tests {
         let apps = [("one", "First"), ("two", "A name that is far too long")]
             .map(|(id, name)| parse_app(id, &format!("name = {name:?}\nexec = [\"/bin/true\"]")).unwrap())
             .map(|app| App::new(app, &mut text));
+        let mut prompt = Prompt::new();
+        prompt.learn(Some(State::Open));
         Shell {
             text,
             time: Label::default(),
             battery: Label::default(),
+            offer: Label::default(),
+            prompt,
+            prompt_view: PromptView::default(),
             apps: apps.into(),
             pressed: None,
             width: 1080,
@@ -503,6 +565,38 @@ mod tests {
         assert_eq!(pictures[0].corner.x, 60);
         assert_eq!(pictures[1].corner.x + shell.battery.width, 1020);
         assert!(pictures[0].corner.x + shell.time.width < pictures[1].corner.x);
+    }
+
+    /// Until it is known whether there is something to unlock, no app opens, because the
+    /// prompt comes first.
+    #[test]
+    fn fr51_no_app_opens_before_the_prompt() {
+        let mut shell = shell();
+        shell.prompt = Prompt::new();
+        assert_eq!(shell.touched(down(60.0, 80.0), true), None);
+        assert_eq!(shell.touched(up(0), true), None);
+    }
+
+    /// The prompt takes the place of the apps. Once it is closed, the status bar offers it.
+    #[test]
+    fn fr51_the_status_bar_brings_the_prompt_back() {
+        let mut shell = shell();
+        shell.show("12:00".into(), "70%".into());
+        let with_apps = shell.pictures().len();
+        assert_eq!(shell.touched(down(180.0, 20.0), true), None);
+
+        shell.prompt = Prompt::new();
+        shell.prompt.learn(Some(State::Locked));
+        shell.prompt_changed();
+        // Time, battery, title and keys.
+        assert_eq!(shell.pictures().len(), 4);
+
+        shell.prompt.touched(down(50.0, 420.0));
+        shell.prompt_changed();
+        assert!(!shell.prompt.is_open());
+        assert_eq!(shell.pictures().len(), with_apps + 1);
+        assert_eq!(shell.touched(down(180.0, 20.0), false), None);
+        assert_eq!(shell.touched(down(180.0, 20.0), true), Some(Tap::Prompt));
     }
 
     /// Without a font the home screen has no texts, but apps still have tiles.

@@ -3,6 +3,7 @@
 resolver = "3"
 members = [
   "sheen-compositor",
+  "sheen-data",
   "sheen-init",
   "sheen-launcher",
   "sheen-process",

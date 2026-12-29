@@ -171,6 +171,44 @@ impl Text {
 }
 
 impl Picture {
+    /// Makes a picture of one colour.
+    ///
+    /// # Arguments
+    ///
+    /// * `size` - Width and height in pixels.
+    /// * `color` - Blue, green, red and alpha.
+    ///
+    /// # Returns
+    ///
+    /// The picture.
+    pub fn plain(size: (i32, i32), color: [u8; 4]) -> Self {
+        Self {
+            pixels: color.repeat((size.0 * size.1) as usize),
+            size,
+        }
+    }
+
+    /// Puts another picture on top of this one.
+    ///
+    /// # Arguments
+    ///
+    /// * `other` - The other picture.
+    /// * `corner` - Where its top left corner goes. It must not reach over the edges.
+    pub fn put(&mut self, other: &Picture, corner: (i32, i32)) {
+        for (index, source) in other.pixels.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (
+                corner.0 + index as i32 % other.size.0,
+                corner.1 + index as i32 / other.size.0,
+            );
+            let start = ((y * self.size.0 + x) * 4) as usize;
+            let covered = 255 - u32::from(source[3]);
+
+            for (below, above) in self.pixels[start..start + 4].iter_mut().zip(source) {
+                *below = above + (u32::from(*below) * covered / 255) as u8;
+            }
+        }
+    }
+
     /// Adds a letter in white.
     ///
     /// # Arguments

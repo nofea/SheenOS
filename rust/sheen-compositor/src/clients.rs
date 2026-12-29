@@ -76,6 +76,8 @@ pub struct Clients {
     touch_time: u32,
     /// True while the home screen covers the apps, which stay open behind it.
     home: bool,
+    /// True while the passphrase prompt covers the apps (T19).
+    covered: bool,
     app_uid: u32,
     /// Every connection holds a copy, so the count shows how many are open.
     connections: Arc<()>,
@@ -135,6 +137,7 @@ impl Clients {
             fingers: Fingers::default(),
             touch_time: 0,
             home: false,
+            covered: false,
             app_uid,
             connections: Arc::new(()),
         }
@@ -189,7 +192,7 @@ impl Clients {
     ///
     /// The window's surface, or nothing when the home screen is shown.
     pub fn visible_window(&self) -> Option<&WlSurface> {
-        if self.home {
+        if self.home || self.covered {
             return None;
         }
 
@@ -230,6 +233,21 @@ impl Clients {
         }
     }
 
+    /// Covers all apps with the passphrase prompt, or uncovers them. While they are
+    /// covered they aren't drawn and get no touches, and the swipe home does nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `covered` - Whether the prompt is open.
+    pub fn cover(&mut self, covered: bool) {
+        if covered && !self.covered {
+            self.release_fingers();
+        }
+
+        self.covered = covered;
+        self.frames.request();
+    }
+
     /// Handles a touch: passes it to the visible app, or goes home on a swipe from the bottom edge.
     ///
     /// # Arguments
@@ -240,6 +258,10 @@ impl Clients {
 
         if let Touch::Down { time, .. } | Touch::Moved { time, .. } | Touch::Up { time, .. } = touch {
             self.touch_time = time;
+        }
+
+        if self.covered {
+            return;
         }
 
         match touch {

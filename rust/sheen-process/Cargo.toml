@@ -1,7 +1,7 @@
 [package]
 publish = false
 name = "sheen-process"
-description = "Cgroups and output of child processes, for the supervisor and the app launcher"
+description = "Cgroups, output and sockets of the processes that SheenOS starts"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
@@ -10,3 +10,4 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+nix.workspace = true

@@ -10,23 +10,16 @@
 mod apps;
 
 use std::error::Error;
-use std::fs::{set_permissions, Permissions};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::ExitCode;
 
-use nix::libc;
 use nix::unistd::User;
-use sheen_process::cgroup;
+use sheen_process::{cgroup, socket};
 use sheen_service_spec::{load_dir, parse_app, APPS_DIR};
 
 use crate::apps::Apps;
-
-/// Name of the socket in the runtime directory.
-const SOCKET: &str = "socket";
 
 /// This service's name, which is also its cgroup's. The apps' cgroups are inside it,
 /// so a new supervisor ends them together with the launcher.
@@ -111,20 +104,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     apps.close_all()
         .map_err(|error| format!("can't end old apps: {error}"))?;
 
-    let directory = std::env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
-    let path = Path::new(&directory).join(SOCKET);
-    let listener = UnixListener::bind(&path)?;
-    // Connecting takes write permission. The directory gave the socket the compositor's group.
-    set_permissions(&path, Permissions::from_mode(0o660))?;
+    let listener = socket::listen()?;
 
     loop {
-        let (stream, _) = listener.accept()?;
-        let peer = peer_of(&stream)?;
-
-        if peer.uid != compositor.uid.as_raw() {
-            eprintln!("sheen-launcher: refused process {} of user {}", peer.pid, peer.uid);
-            continue;
-        }
+        let stream = socket::accept_from(&listener, compositor.uid.as_raw())?;
 
         if let Err(error) = serve(&stream, |id| apps.open(id)) {
             eprintln!("sheen-launcher: lost the compositor: {error}");
@@ -132,42 +115,6 @@ fn run() -> Result<(), Box<dyn Error>> {
 
         // The compositor has ended, and took the apps' windows with it.
         apps.close_all()?;
-    }
-}
-
-/// Asks the kernel who opened a connection.
-///
-/// # Arguments
-///
-/// * `stream` - The connection.
-///
-/// # Returns
-///
-/// The process, user and group at the moment it connected.
-///
-/// # Errors
-///
-/// If the kernel can't tell.
-fn peer_of(stream: &UnixStream) -> io::Result<libc::ucred> {
-    let mut peer = libc::ucred { pid: 0, uid: 0, gid: 0 };
-    let mut size = size_of::<libc::ucred>() as libc::socklen_t;
-
-    // SAFETY: the socket is open for the whole call, `peer` is a plain structure that
-    // the kernel fills with this option, and `size` says how much it may write.
-    let result = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&raw mut peer).cast(),
-            &mut size,
-        )
-    };
-
-    if result == 0 && size as usize == size_of::<libc::ucred>() {
-        Ok(peer)
-    } else {
-        Err(io::Error::last_os_error())
     }
 }
 
@@ -237,15 +184,6 @@ mod tests {
         let mut answers = String::new();
         let _ = (&theirs).read_to_string(&mut answers);
         (asked, answers, end)
-    }
-
-    /// The kernel's answer is about whoever connected.
-    #[test]
-    fn t13_the_peer_is_known() {
-        let (ours, _theirs) = UnixStream::pair().unwrap();
-        let peer = peer_of(&ours).unwrap();
-        assert_eq!(peer.uid, nix::unistd::getuid().as_raw());
-        assert_eq!(peer.pid as u32, std::process::id());
     }
 
     /// Each request gets one answer, and a refused one doesn't end the connection.

@@ -9,17 +9,7 @@ SAVED=${SAVED:-$HOME/.local/share/sheenos/phone}
 # shellcheck source=scripts/phone-lib.sh
 . "$(dirname "$0")/phone-lib.sh"
 
-# The names start with the date, so the first match is the oldest. Unfinished copies
-# have another ending.
-reference=""
-
-for folder in "$SAVED"/*-system; do
-    if [ -e "$folder/modemst1.img" ]; then
-        reference=$folder
-        break
-    fi
-done
-
+reference=$(oldest_copy modemst1.img)
 test -n "$reference" || stop "no copy of the EFS data in $SAVED: run 'make save-phone' from the known-good image first"
 echo "Reference: $reference"
 (cd "$reference" && sha256sum --check --strict --quiet SHA256SUMS) || stop "the reference $reference is damaged"
