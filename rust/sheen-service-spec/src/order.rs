@@ -155,6 +155,7 @@ mod tests {
             exec: vec!["/bin/true".to_owned()],
             user: UserName::new("root").unwrap(),
             runtime_dir_group: None,
+            privileges: Default::default(),
             after: after.iter().map(|dep| ServiceName::new(dep).unwrap()).collect(),
             restart: RestartPolicy::Never,
         }

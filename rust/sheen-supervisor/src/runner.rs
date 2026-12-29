@@ -9,14 +9,18 @@ use std::time::{Duration, Instant};
 
 use nix::sys::signal::{kill, Signal};
 use nix::unistd::{Pid, User};
+use sheen_process::limits::{apply_before_exec, Limits};
 use sheen_process::{cgroup, join_cgroup_before_exec};
-use sheen_service_spec::{RestartPolicy, ServiceSpec, UserName};
+use sheen_service_spec::{Privileges, RestartPolicy, ServiceSpec, UserName};
 
 use crate::logbook::Logbook;
 use crate::runtime_dir;
 
 /// `PATH` given to every service. Only a runtime directory adds to it.
 const SERVICE_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// The marker of the developer image, from the `sheen-dev-access` package.
+const DEV_IMAGE: &str = "/etc/sheen/dev-image";
 
 /// Shortest wait before restarting a service.
 const MIN_RESTART_DELAY: Duration = Duration::from_secs(1);
@@ -304,7 +308,8 @@ fn back_off(delay: Duration, ran_for: Duration) -> (Duration, Duration) {
 
 /// Spawns a service's process as its configured user, with an empty
 /// environment, its own process group, output captured to the log, and
-/// placed in its own cgroup before it runs any of its own code.
+/// placed in its own cgroup before it runs any of its own code. It keeps only
+/// the privileges that its file lists (decision 46).
 ///
 /// # Arguments
 ///
@@ -318,7 +323,8 @@ fn back_off(delay: Duration, ran_for: Duration) -> (Duration, Duration) {
 /// # Errors
 ///
 /// Returns an I/O error if the user or group does not exist, the runtime
-/// directory cannot be made, or the program cannot be started.
+/// directory or the cgroup cannot be made, a limit cannot be applied, or the
+/// program cannot be started.
 fn spawn(spec: &ServiceSpec, logbook: &Logbook) -> io::Result<Pid> {
     let name = spec.name.as_str();
     let user = resolve_user(&spec.user)?;
@@ -334,14 +340,14 @@ fn spawn(spec: &ServiceSpec, logbook: &Logbook) -> io::Result<Pid> {
         }
         None => None,
     };
-    let mut command = service_command(spec, &user, runtime_dir.as_deref());
+    let mut command = service_command(spec, runtime_dir.as_deref());
 
-    // A missing cgroup only loses resource accounting and group kill, so the
-    // service still starts; losing SSH over it would be worse.
-    match cgroup::open_procs(&cgroup::service_dir(name)) {
-        Ok(procs) => join_cgroup_before_exec(&mut command, procs),
-        Err(error) => logbook.line(name, &format!("cgroup setup failed: {error}")),
-    }
+    // Before the limits, which take away the right to open it. A service without its
+    // cgroup couldn't be ended reliably, so it doesn't start (decision 46).
+    let procs = cgroup::open_procs(&cgroup::service_dir(name))
+        .map_err(|error| io::Error::new(error.kind(), format!("no cgroup: {error}")))?;
+    join_cgroup_before_exec(&mut command, procs);
+    apply_before_exec(&mut command, &user, &limits(&spec.privileges, is_developer_image())?)?;
 
     let mut child = command.spawn()?;
     let pid = Pid::from_raw(child.id() as i32);
@@ -355,6 +361,48 @@ fn spawn(spec: &ServiceSpec, logbook: &Logbook) -> io::Result<Pid> {
     }
 
     Ok(pid)
+}
+
+/// Checks whether this is a developer image, the only one with services that keep all of
+/// root's power.
+///
+/// # Returns
+///
+/// True if the package with the developer services is installed.
+fn is_developer_image() -> bool {
+    Path::new(DEV_IMAGE).exists()
+}
+
+/// Works out what a service keeps.
+///
+/// # Arguments
+///
+/// * `privileges` - What its file lists.
+/// * `developer` - Whether this is a developer image.
+///
+/// # Returns
+///
+/// The limits.
+///
+/// # Errors
+///
+/// Returns `PermissionDenied` if the service wants all capabilities and this isn't a
+/// developer image.
+fn limits(privileges: &Privileges, developer: bool) -> io::Result<Limits> {
+    let all = privileges.has_all_capabilities();
+
+    if all && !developer {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "only developer images may have a service with all capabilities",
+        ));
+    }
+
+    Ok(Limits {
+        capabilities: (!all).then_some(privileges.capabilities),
+        modem_socket: privileges.modem_socket,
+        write_paths: privileges.write_paths.clone(),
+    })
 }
 
 /// Looks up a service's configured user in the account database.
@@ -376,30 +424,25 @@ fn resolve_user(name: &UserName) -> io::Result<User> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no user {}", name.as_str())))
 }
 
-/// Builds the command for a service: its argv run directly, as its user,
-/// with an empty environment except `PATH` and the runtime directory, in `/`,
-/// in its own process group, and with stdout and stderr piped for the log.
+/// Builds the command for a service: its argv run directly, with an empty environment except `PATH` and the runtime directory, in `/`,
+/// in its own process group, and with stdout and stderr piped for the log. The
+/// switch to its user is a part of its limits.
 ///
 /// # Arguments
 ///
 /// * `spec` - The service to run.
-/// * `user` - The resolved account to run it as.
 /// * `runtime_dir` - The service's directory for sockets, if it has one.
 ///
 /// # Returns
 ///
 /// The command, ready to spawn.
-fn service_command(spec: &ServiceSpec, user: &User, runtime_dir: Option<&Path>) -> Command {
-    // std calls setgroups(0) before setuid when uid is set, so the service
-    // does not keep the supervisor's supplementary groups.
+fn service_command(spec: &ServiceSpec, runtime_dir: Option<&Path>) -> Command {
     let mut command = Command::new(&spec.exec[0]);
     command
         .args(&spec.exec[1..])
         .env_clear()
         .env("PATH", SERVICE_PATH)
         .current_dir("/")
-        .uid(user.uid.as_raw())
-        .gid(user.gid.as_raw())
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -433,7 +476,6 @@ fn describe(status: ExitStatus) -> String {
 mod tests {
     use std::io::Read;
 
-    use nix::unistd::getuid;
     use sheen_service_spec::parse_service;
 
     use super::*;
@@ -654,11 +696,34 @@ mod tests {
     }
 
     #[test]
+    fn t4_a_service_keeps_only_what_its_file_lists() {
+        let mut privileges = Privileges::default();
+        assert_eq!(limits(&privileges, true).unwrap().capabilities, Some(0));
+
+        privileges.capabilities = 1 << 25;
+        privileges.modem_socket = true;
+        privileges.write_paths = Some(vec!["/run/example".into()]);
+        let limits = limits(&privileges, false).unwrap();
+        assert_eq!(limits.capabilities, Some(1 << 25));
+        assert!(limits.modem_socket);
+        assert_eq!(limits.write_paths, privileges.write_paths);
+    }
+
+    #[test]
+    fn t4_all_capabilities_only_in_a_developer_image() {
+        let text = "exec = [\"/bin/true\"]\nuser = \"root\"\nrestart = \"always\"\ncapabilities = [\"all\"]";
+        let privileges = parse_service("sshd", text).unwrap().privileges;
+        assert_eq!(limits(&privileges, true).unwrap().capabilities, None);
+        assert_eq!(
+            limits(&privileges, false).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
     fn fr05_environment_is_empty_except_path() {
-        // Run as the test's own user, the one switch a non-root test may make.
-        let me = User::from_uid(getuid()).unwrap().unwrap();
         let spec = service("env", &[&host_program("env")], &[], "never");
-        let mut child = service_command(&spec, &me, None).spawn().unwrap();
+        let mut child = service_command(&spec, None).spawn().unwrap();
         let mut output = String::new();
         child.stdout.take().unwrap().read_to_string(&mut output).unwrap();
         child.wait().unwrap();
@@ -668,10 +733,9 @@ mod tests {
 
     #[test]
     fn fr05_environment_names_the_runtime_dir_if_there_is_one() {
-        let me = User::from_uid(getuid()).unwrap().unwrap();
         let spec = service("env", &[&host_program("env")], &[], "never");
         let dir = Path::new("/run/services/env");
-        let output = service_command(&spec, &me, Some(dir)).output().unwrap();
+        let output = service_command(&spec, Some(dir)).output().unwrap();
         let mut lines: Vec<&str> = std::str::from_utf8(&output.stdout).unwrap().lines().collect();
         lines.sort_unstable();
 

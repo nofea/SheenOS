@@ -64,7 +64,7 @@ fmt-check:
 # The services that every image ships must also work without the dev-only ones.
 services-check:
 	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/base
-	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/base ../services/dev
+	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/base --dev ../services/dev
 
 apps-check:
 	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-launcher -- --check ../apps/dev

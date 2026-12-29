@@ -1,9 +1,11 @@
 # Opens the encrypted data partition with the passphrase from the shell, and mounts it at
 # /data (decision 44). Ends with success then, so services that need saved data start
 # after it. Runs as root because it opens a disk and mounts. In a RAM boot /data is empty
-# and in RAM.
+# and in RAM. Its rights: open the disk, which belongs to another account, keep the key out
+# of swap, and map and mount the partition.
 exec = ["/usr/sbin/sheen-data"]
 user = "root"
 after = ["devices"]
 restart = "on-failure"
+capabilities = ["dac_override", "ipc_lock", "sys_admin"]
 runtime_dir_group = "compositor"

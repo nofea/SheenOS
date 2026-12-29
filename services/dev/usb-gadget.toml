@@ -3,3 +3,4 @@
 exec = ["/bin/sh", "/usr/libexec/sheen/usb-gadget.sh"]
 user = "root"
 restart = "never"
+capabilities = ["net_admin", "sys_admin"]

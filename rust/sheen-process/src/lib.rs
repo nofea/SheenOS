@@ -1,6 +1,7 @@
 //! What the supervisor and the app launcher share about the processes they start.
 
 pub mod cgroup;
+pub mod limits;
 pub mod socket;
 
 use std::fs::File;

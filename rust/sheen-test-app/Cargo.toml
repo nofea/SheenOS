@@ -13,6 +13,7 @@ workspace = true
 # The app draws the way real apps do: Mesa's EGL on a Wayland window.
 glow = "0.18"
 khronos-egl = { version = "6", features = ["dynamic"] }
+nix.workspace = true
 sheen-data = { path = "../sheen-data" }
 wayland-client = "0.31"
 wayland-egl = "0.32"

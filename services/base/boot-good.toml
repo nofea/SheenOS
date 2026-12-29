@@ -1,8 +1,10 @@
 # Tells the bootloader that slot B booted, once the services it names have kept
 # running for 30 s: the screen, and in developer images also the way in over USB.
 # Runs as root because it writes slot flags to the eMMC's partition table. Tries
-# again if a service was down.
+# again if a service was down. Its rights: open the disk, which belongs to another account,
+# and see the processes of other accounts.
 exec = ["/bin/sh", "/usr/libexec/sheen/mark-boot-good.sh", "compositor", "--dev", "dhcpd", "sshd"]
 user = "root"
 after = ["compositor"]
 restart = "on-failure"
+capabilities = ["dac_override", "sys_ptrace"]

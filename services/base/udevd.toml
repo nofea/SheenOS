@@ -1,5 +1,7 @@
 # Loads kernel modules, creates device links and sets device permissions
-# (decision 27). Runs as root because it does all three.
+# (decision 27). Runs as root because it does all three. It passes events on over a kernel
+# socket, which takes net_admin.
 exec = ["/sbin/udevd"]
 user = "root"
 restart = "always"
+capabilities = ["chown", "fowner", "mknod", "net_admin", "sys_module"]

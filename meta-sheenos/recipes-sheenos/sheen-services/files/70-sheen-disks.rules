@@ -1,0 +1,3 @@
+# Disks and partitions belong to an account that nothing runs as, so a service that runs as
+# root can open them only if its file lists dac_override (decision 46, T4 and T18).
+SUBSYSTEM=="block", OWNER="disks", GROUP="disks", MODE="0600"

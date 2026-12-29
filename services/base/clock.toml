@@ -5,3 +5,4 @@ exec = ["/bin/sh", "/usr/libexec/sheen/clock.sh", "restore"]
 user = "root"
 after = ["devices"]
 restart = "never"
+capabilities = ["sys_time"]

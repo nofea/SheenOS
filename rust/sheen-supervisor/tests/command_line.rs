@@ -38,16 +38,44 @@ fn check(test: &str, files: &[(&str, &str)]) -> Output {
 ///
 /// If the files cannot be written or the program cannot be run.
 fn check_dirs(test: &str, dirs: &[&[(&str, &str)]]) -> Output {
+    check_with_dev(test, dirs, &[])
+}
+
+/// Runs `sheen-supervisor --check` on directories for every image and for developer
+/// images.
+///
+/// # Arguments
+///
+/// * `test` - Test name, to keep directories apart.
+/// * `base` - The files of each directory for every image, as name and content.
+/// * `dev` - The files of a directory for developer images, or none for no directory.
+///
+/// # Returns
+///
+/// The finished process's status and output.
+///
+/// # Panics
+///
+/// If the files cannot be written or the program cannot be run.
+fn check_with_dev(test: &str, base: &[&[(&str, &str)]], dev: &[(&str, &str)]) -> Output {
     let root = std::env::temp_dir().join(format!("sheen-check-{test}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let mut command = Command::new(env!("CARGO_BIN_EXE_sheen-supervisor"));
     command.arg("--check");
 
-    for (index, files) in dirs.iter().enumerate() {
+    for (index, files) in base.iter().copied().chain([dev]).enumerate() {
+        if index == base.len() {
+            if dev.is_empty() {
+                break;
+            }
+
+            command.arg("--dev");
+        }
+
         let dir = root.join(index.to_string());
         fs::create_dir_all(&dir).unwrap();
 
-        for (name, content) in *files {
+        for (name, content) in files {
             fs::write(dir.join(name), content).unwrap();
         }
 
@@ -125,6 +153,19 @@ fn fr07_check_fails_when_two_directories_define_a_service() {
 
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("defined twice"));
+}
+
+/// `capabilities = ["all"]` is for the developer's shell. A release image must not have it.
+#[test]
+fn t4_check_allows_all_capabilities_only_for_developers() {
+    let powerful = format!("{}\ncapabilities = [\"all\"]", service("[]"));
+    let output = check("all-base", &[("a.toml", &powerful)]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("only developer services"));
+
+    let base = [("b.toml", &*service("[]"))];
+    let output = check_with_dev("all-dev", &[&base], &[("a.toml", &powerful)]);
+    assert!(output.status.success());
 }
 
 #[test]

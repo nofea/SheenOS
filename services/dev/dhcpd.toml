@@ -4,3 +4,4 @@ exec = ["/usr/sbin/udhcpd", "-f", "/etc/sheen/udhcpd-usb0.conf"]
 user = "root"
 after = ["usb-gadget"]
 restart = "always"
+capabilities = ["net_admin", "net_bind_service", "net_raw"]

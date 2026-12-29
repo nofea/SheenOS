@@ -4,6 +4,8 @@ use std::fmt;
 
 use serde::Deserialize;
 
+use crate::privileges::Privileges;
+
 /// Longest service or user name accepted.
 const MAX_NAME_LEN: usize = 32;
 
@@ -177,6 +179,8 @@ pub struct ServiceSpec {
     /// Group that may reach the service's sockets. If set, the service gets a
     /// directory for them; its path is never up to the service file.
     pub runtime_dir_group: Option<GroupName>,
+    /// What it may do beyond an ordinary program.
+    pub privileges: Privileges,
     /// Services that must be started before this one.
     pub after: Vec<ServiceName>,
     /// Behaviour when the process exits.
@@ -198,6 +202,8 @@ pub enum SpecError {
     InvalidGroup(String),
     /// `exec` is empty, too long, or its program is not an absolute path.
     InvalidExec(String),
+    /// The capabilities, folders or modem access aren't possible for this service.
+    InvalidPrivileges(String),
     /// `after` lists too many services.
     TooManyDependencies(usize),
 }
@@ -224,6 +230,7 @@ impl fmt::Display for SpecError {
             Self::InvalidUser(name) => write!(f, "invalid user name {name:?}"),
             Self::InvalidGroup(name) => write!(f, "invalid group name {name:?}"),
             Self::InvalidExec(reason) => write!(f, "invalid exec: {reason}"),
+            Self::InvalidPrivileges(reason) => write!(f, "invalid privileges: {reason}"),
             Self::TooManyDependencies(count) => {
                 write!(f, "{count} dependencies listed, at most {MAX_AFTER} allowed")
             }
@@ -240,6 +247,11 @@ struct RawSpec {
     exec: Vec<String>,
     user: String,
     runtime_dir_group: Option<String>,
+    #[serde(default)]
+    capabilities: Vec<String>,
+    #[serde(default)]
+    modem_socket: bool,
+    write_paths: Option<Vec<String>>,
     #[serde(default)]
     after: Vec<String>,
     restart: RestartPolicy,
@@ -274,11 +286,20 @@ pub fn parse_service(name: &str, text: &str) -> Result<ServiceSpec, SpecError> {
         .map(|dep| ServiceName::new(dep))
         .collect::<Result<Vec<_>, _>>()?;
 
+    let privileges = Privileges::new(
+        name.as_str(),
+        &raw.user,
+        &raw.capabilities,
+        raw.modem_socket,
+        raw.write_paths,
+    )?;
+
     Ok(ServiceSpec {
         name,
         exec: raw.exec,
         user: UserName::new(&raw.user)?,
         runtime_dir_group: raw.runtime_dir_group.as_deref().map(GroupName::new).transpose()?,
+        privileges,
         after,
         restart: raw.restart,
     })

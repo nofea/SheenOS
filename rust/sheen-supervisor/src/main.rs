@@ -5,9 +5,10 @@
 //! dependency order, restarts them by policy, and logs their output and the
 //! kernel's errors to `/run/sheen/log`. `SIGTERM` stops every service and exits.
 //!
-//! `sheen-supervisor --check <dir>...` validates services directories, taken
-//! together as the one set that an image would start, and exits; `make check`
-//! runs it so a broken service file fails on the PC instead of at boot.
+//! `sheen-supervisor --check <dir>... [--dev <dir>...]` validates services
+//! directories, taken together as the one set that an image would start, and
+//! exits; `make check` runs it so a broken service file fails on the PC instead
+//! of at boot. Only services after `--dev` may keep all of root's power.
 
 mod kernel_log;
 mod lock;
@@ -41,6 +42,9 @@ const LOG_PATH: &str = "/run/sheen/log";
 /// The lock that keeps a second supervisor from running.
 const LOCK_PATH: &str = "/run/sheen/supervisor.lock";
 
+/// Marks the directories with developer services on the command line.
+const DEV_FLAG: &str = "--dev";
+
 /// How often the main loop reaps children and checks restart timers.
 const TICK: Duration = Duration::from_millis(200);
 
@@ -72,7 +76,7 @@ fn main() -> ExitCode {
         }
         [] => run(),
         _ => {
-            eprintln!("usage: sheen-supervisor --check <dir>...");
+            eprintln!("usage: sheen-supervisor --check <dir>... [--dev <dir>...]");
             ExitCode::FAILURE
         }
     }
@@ -82,7 +86,8 @@ fn main() -> ExitCode {
 ///
 /// # Arguments
 ///
-/// * `dirs` - Directories to check together.
+/// * `dirs` - Directories to check together. The ones after `--dev` are for
+///   developer images only.
 ///
 /// # Returns
 ///
@@ -90,10 +95,25 @@ fn main() -> ExitCode {
 fn check(dirs: &[&str]) -> ExitCode {
     let mut specs = Vec::new();
     let mut problems = Vec::new();
+    let mut for_developers = false;
 
     for dir in dirs {
+        if *dir == DEV_FLAG {
+            for_developers = true;
+            continue;
+        }
+
         match load_dir(Path::new(dir), parse_service) {
             Ok(loaded) => {
+                for spec in &loaded.specs {
+                    if spec.privileges.has_all_capabilities() && !for_developers {
+                        problems.push(format!(
+                            "{dir}: {}: only developer services may have all capabilities",
+                            spec.name
+                        ));
+                    }
+                }
+
                 specs.extend(loaded.specs);
                 problems.extend(loaded.problems);
             }

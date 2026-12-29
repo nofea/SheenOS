@@ -20,9 +20,11 @@
 mod app;
 mod load;
 mod order;
+mod privileges;
 mod spec;
 
 pub use app::{parse_app, AppSpec, APPS_DIR};
 pub use load::{load_dir, Loaded};
 pub use order::{start_order, OrderError};
+pub use privileges::Privileges;
 pub use spec::{parse_service, GroupName, RestartPolicy, ServiceName, ServiceSpec, SpecError, UserName};

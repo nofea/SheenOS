@@ -1,7 +1,8 @@
 # Starts the apps from /etc/sheen/apps when the compositor asks for them (decision 29).
 # Runs as root because it switches to the app user. Only the compositor's group can
-# reach its socket.
+# reach its socket. The apps have its limits too, and none of its rights.
 exec = ["/usr/sbin/sheen-launcher"]
 user = "root"
 restart = "always"
+capabilities = ["setgid", "setuid"]
 runtime_dir_group = "compositor"
