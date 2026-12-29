@@ -1,0 +1,7 @@
+# Has udevd handle the devices the kernel found before udevd ran, and waits until
+# they are ready. A service that needs a device starts after this one, because a
+# running udevd doesn't mean that the devices are there yet.
+exec = ["/bin/sh", "/usr/libexec/sheen/settle-devices.sh"]
+user = "root"
+after = ["udevd"]
+restart = "on-failure"

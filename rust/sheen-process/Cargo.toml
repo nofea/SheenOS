@@ -1,0 +1,12 @@
+[package]
+publish = false
+name = "sheen-process"
+description = "Cgroups and output of child processes, for the supervisor and the app launcher"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

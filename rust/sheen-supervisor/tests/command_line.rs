@@ -20,20 +20,42 @@ use std::process::{Command, Output};
 ///
 /// If the files cannot be written or the program cannot be run.
 fn check(test: &str, files: &[(&str, &str)]) -> Output {
-    let dir = std::env::temp_dir().join(format!("sheen-check-{test}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    check_dirs(test, &[files])
+}
 
-    for (name, content) in files {
-        fs::write(dir.join(name), content).unwrap();
+/// Runs `sheen-supervisor --check` on several directories at once.
+///
+/// # Arguments
+///
+/// * `test` - Test name, to keep directories apart.
+/// * `dirs` - The files of each directory, as name and content.
+///
+/// # Returns
+///
+/// The finished process's status and output.
+///
+/// # Panics
+///
+/// If the files cannot be written or the program cannot be run.
+fn check_dirs(test: &str, dirs: &[&[(&str, &str)]]) -> Output {
+    let root = std::env::temp_dir().join(format!("sheen-check-{test}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sheen-supervisor"));
+    command.arg("--check");
+
+    for (index, files) in dirs.iter().enumerate() {
+        let dir = root.join(index.to_string());
+        fs::create_dir_all(&dir).unwrap();
+
+        for (name, content) in *files {
+            fs::write(dir.join(name), content).unwrap();
+        }
+
+        command.arg(dir);
     }
 
-    let output = Command::new(env!("CARGO_BIN_EXE_sheen-supervisor"))
-        .arg("--check")
-        .arg(&dir)
-        .output()
-        .unwrap();
-    fs::remove_dir_all(&dir).unwrap();
+    let output = command.output().unwrap();
+    fs::remove_dir_all(&root).unwrap();
 
     output
 }
@@ -79,6 +101,30 @@ fn fr07_check_fails_on_a_dependency_cycle() {
 
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("cycle"));
+}
+
+#[test]
+fn fr07_check_lets_after_cross_directories() {
+    let output = check_dirs(
+        "cross",
+        &[
+            &[("base.toml", &service("[]"))],
+            &[("dev.toml", &service("[\"base\"]"))],
+        ],
+    );
+
+    assert!(output.status.success());
+}
+
+#[test]
+fn fr07_check_fails_when_two_directories_define_a_service() {
+    let output = check_dirs(
+        "duplicate",
+        &[&[("a.toml", &service("[]"))], &[("a.toml", &service("[]"))]],
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("defined twice"));
 }
 
 #[test]

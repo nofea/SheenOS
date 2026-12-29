@@ -1,5 +1,5 @@
-//! Service cgroups (v2): one directory per service, holding the service and
-//! everything it forks.
+//! Cgroups (v2) of services and apps: one directory each, holding the process
+//! and everything it forks.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -100,6 +100,22 @@ pub fn wait_until_empty(dir: &Path, deadline: Instant) -> bool {
             Ok(true) | Err(_) => return false,
         }
     }
+}
+
+/// Checks whether a process is alive and in a cgroup, as opposed to a later
+/// process that got the same number.
+///
+/// # Arguments
+///
+/// * `dir` - The cgroup's directory; it may not exist.
+/// * `pid` - The process.
+///
+/// # Returns
+///
+/// `true` if it is in there.
+pub fn contains(dir: &Path, pid: u32) -> bool {
+    fs::read_to_string(dir.join("cgroup.procs"))
+        .is_ok_and(|processes| processes.lines().any(|line| line == pid.to_string()))
 }
 
 /// Checks whether a cgroup, or any cgroup below it, has live processes.
@@ -215,5 +231,15 @@ mod tests {
         let dir = fake_cgroup("stuck", POPULATED);
 
         assert!(!wait_until_empty(&dir, Instant::now() + 2 * POLL_INTERVAL));
+    }
+
+    #[test]
+    fn fr02_finds_a_process_by_its_whole_number() {
+        let dir = fake_cgroup("contains", POPULATED);
+        fs::write(dir.join("cgroup.procs"), "123\n45\n").unwrap();
+
+        assert!(contains(&dir, 45));
+        assert!(!contains(&dir, 12));
+        assert!(!contains(Path::new("/nonexistent"), 45));
     }
 }

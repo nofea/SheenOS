@@ -2,18 +2,20 @@
 //!
 //! Started by `sheen-init`. Loads service files from `/etc/sheen/services`,
 //! kills whatever a previous supervisor left running, starts the services in
-//! dependency order, restarts them by policy, and logs their output to
-//! `/run/sheen/log`. `SIGTERM` stops every service and exits.
+//! dependency order, restarts them by policy, and logs their output and the
+//! kernel's errors to `/run/sheen/log`. `SIGTERM` stops every service and exits.
 //!
-//! `sheen-supervisor --check <dir>` validates a services directory and
-//! exits; `make check` runs it so a broken service file fails on the PC
-//! instead of at boot.
+//! `sheen-supervisor --check <dir>...` validates services directories, taken
+//! together as the one set that an image would start, and exits; `make check`
+//! runs it so a broken service file fails on the PC instead of at boot.
 
-mod cgroup;
-mod load;
+mod kernel_log;
+mod lock;
 mod logbook;
 mod runner;
+mod runtime_dir;
 
+use std::io::ErrorKind;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
@@ -25,7 +27,7 @@ use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal
 use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
 use nix::unistd::{getppid, Pid};
 
-use sheen_service_spec::start_order;
+use sheen_service_spec::{load_dir, parse_service, start_order};
 
 use crate::logbook::Logbook;
 use crate::runner::Runner;
@@ -35,6 +37,9 @@ const SERVICES_DIR: &str = "/etc/sheen/services";
 
 /// The system log file.
 const LOG_PATH: &str = "/run/sheen/log";
+
+/// The lock that keeps a second supervisor from running.
+const LOCK_PATH: &str = "/run/sheen/supervisor.lock";
 
 /// How often the main loop reaps children and checks restart timers.
 const TICK: Duration = Duration::from_millis(200);
@@ -58,7 +63,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     match args.as_slice() {
-        ["--check", dir] => check(Path::new(dir)),
+        ["--check", dirs @ ..] if !dirs.is_empty() => check(dirs),
         // Starting up kills every process in the services' cgroups, so a second
         // supervisor started by hand would take down SSH and everything else.
         [] if getppid() != INIT_PID => {
@@ -67,40 +72,45 @@ fn main() -> ExitCode {
         }
         [] => run(),
         _ => {
-            eprintln!("usage: sheen-supervisor --check <dir>");
+            eprintln!("usage: sheen-supervisor --check <dir>...");
             ExitCode::FAILURE
         }
     }
 }
 
-/// Validates a services directory, printing every problem found.
+/// Validates services directories as one set, printing every problem found.
 ///
 /// # Arguments
 ///
-/// * `dir` - Directory to check.
+/// * `dirs` - Directories to check together.
 ///
 /// # Returns
 ///
 /// Success if every file is valid and the set can be ordered.
-fn check(dir: &Path) -> ExitCode {
-    let loaded = match load::load_dir(dir) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            eprintln!("{}: {error}", dir.display());
-            return ExitCode::FAILURE;
-        }
-    };
+fn check(dirs: &[&str]) -> ExitCode {
+    let mut specs = Vec::new();
+    let mut problems = Vec::new();
 
-    for problem in &loaded.problems {
+    for dir in dirs {
+        match load_dir(Path::new(dir), parse_service) {
+            Ok(loaded) => {
+                specs.extend(loaded.specs);
+                problems.extend(loaded.problems);
+            }
+            Err(error) => problems.push(format!("{dir}: {error}")),
+        }
+    }
+
+    for problem in &problems {
         eprintln!("{problem}");
     }
 
-    if let Err(error) = start_order(&loaded.specs) {
+    if let Err(error) = start_order(&specs) {
         eprintln!("{error}");
         return ExitCode::FAILURE;
     }
 
-    if loaded.problems.is_empty() {
+    if problems.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -111,14 +121,33 @@ fn check(dir: &Path) -> ExitCode {
 ///
 /// # Returns
 ///
-/// Success after an orderly stop, failure if the services cannot be loaded.
+/// Success after an orderly stop, failure if another supervisor is running or
+/// the services cannot be loaded.
 fn run() -> ExitCode {
+    // Before anything else: an orphan that root started in the background has
+    // PID 1 as its parent too, and must not touch the live log or services.
+    let lock = lock::acquire(Path::new(LOCK_PATH));
+
+    if let Err(error) = &lock {
+        if error.kind() == ErrorKind::WouldBlock {
+            eprintln!("sheen-supervisor: refusing to run: {LOCK_PATH}: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
+
     let logbook = Logbook::start(PathBuf::from(LOG_PATH));
     logbook.line(
         SELF_NAME,
         &format!("sheen-supervisor {} starting", env!("CARGO_PKG_VERSION")),
     );
     install_stop_handler(&logbook);
+    kernel_log::copy_errors(&logbook);
+
+    // A broken lock file is no reason to leave the phone without services,
+    // SSH included; only the protection against a second supervisor is lost.
+    if let Err(error) = &lock {
+        logbook.line(SELF_NAME, &format!("running without a lock: {LOCK_PATH}: {error}"));
+    }
 
     let Some(mut runner) = load_runner(&logbook) else {
         // Exiting would make init restart us in a loop on the same bad
@@ -156,7 +185,7 @@ fn run() -> ExitCode {
 ///
 /// A runner, or `None` if the directory is unreadable or cannot be ordered.
 fn load_runner(logbook: &Logbook) -> Option<Runner> {
-    let loaded = match load::load_dir(Path::new(SERVICES_DIR)) {
+    let loaded = match load_dir(Path::new(SERVICES_DIR), parse_service) {
         Ok(loaded) => loaded,
         Err(error) => {
             logbook.line(SELF_NAME, &format!("cannot read {SERVICES_DIR}: {error}"));

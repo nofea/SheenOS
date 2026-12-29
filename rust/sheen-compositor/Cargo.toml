@@ -1,0 +1,37 @@
+[package]
+publish = false
+name = "sheen-compositor"
+description = "SheenOS Wayland compositor and shell"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nix.workspace = true
+# Text of the shell (decision 35): parley places the letters, swash draws them. Without
+# "system" it never looks for the system's fonts. parley 0.14 needs Rust 1.96.
+parley = { version = "0.13.0", default-features = false, features = ["std"] }
+# The names of the apps on the home screen (decision 36).
+sheen-service-spec = { path = "../sheen-service-spec" }
+# Decision 6. Default features are off: they add X11, Vulkan, a seat daemon
+# client and a windowed test backend, none of which the phone uses.
+smithay = { version = "0.7.1", default-features = false, features = [
+  "backend_drm",
+  "backend_gbm",
+  "backend_libinput",
+  "backend_udev",
+  "desktop",
+  "renderer_gl",
+  "wayland_frontend",
+] }
+swash = { version = "0.2.11", default-features = false, features = ["std", "render"] }
+# smithay reports through it; already part of smithay's own dependencies.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# The tests talk to the compositor as a real Wayland client would.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }

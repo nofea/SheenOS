@@ -1,0 +1,3 @@
+# Draws with the GPU and shows where it is touched. Dev images only.
+name = "Touch test"
+exec = ["/usr/bin/sheen-test-app"]

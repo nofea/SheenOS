@@ -10,14 +10,15 @@ ROOTFS_IMG  := $(DEPLOY)/sheenos-image-dev-sargo.rootfs.ext4
 CI_IMAGE    := localhost/sheenos-ci:latest
 KAS_RUN     := KAS_CONTAINER_ENGINE=podman kas-container
 
-.PHONY: help test lint fmt fmt-check services-check script-check pins-check security check ci dev-key parse crates build boot-ram install-b flash-b
+.PHONY: help test lint fmt fmt-check services-check apps-check script-check pins-check security check ci dev-key parse crates build vm-test boot-ram install-b flash-b set-clock keep-images save-phone save-tables
 
 help:
-	@echo "test            run Rust unit tests"
+	@echo "test            run Rust unit tests and the boot script tests"
 	@echo "lint            clippy with warnings as errors"
 	@echo "fmt             format Rust and TOML files"
 	@echo "fmt-check       fail if anything is not formatted"
 	@echo "services-check  validate the service files shipped in images"
+	@echo "apps-check      validate the app files shipped in images"
 	@echo "script-check    lint shell scripts and the CI workflow"
 	@echo "pins-check      fail if an upstream source is not pinned to a commit"
 	@echo "security        dependency advisories, licenses and secret scan"
@@ -26,12 +27,21 @@ help:
 	@echo "parse           parse all Yocto recipes in kas-container (fast)"
 	@echo "crates          regenerate the Rust crate list for the sheen-core recipe"
 	@echo "build           build the phone image in kas-container (long)"
+	@echo "vm-test         boot the built image in QEMU and run the checks that need no phone"
+	@echo "keep-images     copy the built images to a folder of their own, right after vm-test"
+	@echo "save-phone      copy slot B and the partition tables to this PC; only reads (phone running boot-ram)"
+	@echo "save-tables     copy only the partition tables; only reads (phone running the installed system)"
 	@echo "boot-ram        boot the whole OS once from RAM; writes nothing (phone in fastboot)"
 	@echo "install-b       write the rootfs to system_b over SSH (phone running boot-ram)"
 	@echo "flash-b         flash boot_b, switch to slot B and reboot (phone in fastboot, after install-b)"
+	@echo "set-clock       set the phone's time from this PC over SSH; needed again after install-b"
 
 test:
 	cd $(RUST_DIR) && cargo test --workspace --locked
+	scripts/mark-boot-good-test.sh
+	scripts/settle-devices-test.sh
+	scripts/clock-test.sh
+	scripts/phone-copies-test.sh
 
 lint:
 	cd $(RUST_DIR) && cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -44,11 +54,16 @@ fmt-check:
 	cd $(RUST_DIR) && cargo fmt --all -- --check
 	taplo fmt --check
 
+# The services that every image ships must also work without the dev-only ones.
 services-check:
-	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/dev
+	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/base
+	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-supervisor -- --check ../services/base ../services/dev
+
+apps-check:
+	cd $(RUST_DIR) && cargo run --quiet --locked -p sheen-launcher -- --check ../apps/dev
 
 script-check:
-	shellcheck meta-sheenos/recipes-sheenos/*/files/*.sh ci/*.sh scripts/*.sh
+	shellcheck meta-sheenos/recipes-sheenos/*/files/*.sh ci/*.sh scripts/*.sh scripts/vm/*.sh
 	actionlint
 
 pins-check:
@@ -59,7 +74,7 @@ security:
 	cd $(RUST_DIR) && cargo deny --locked check
 	gitleaks git --no-banner --redact .
 
-check: fmt-check lint test services-check script-check pins-check security
+check: fmt-check lint test services-check apps-check script-check pins-check security
 
 ci:
 	podman build --tag $(CI_IMAGE) --file ci/Containerfile .
@@ -81,6 +96,21 @@ crates:
 build: dev-key
 	$(KAS_RUN) --repo-rw build $(KAS_FILE)
 
+# QEMU comes from its own devenv profile, which CI doesn't build (decision 31).
+vm-test:
+	devenv --profile vm shell -- scripts/vm-test.sh $(DEPLOY)
+
+# An install uses the images that were tested, and what it replaces is saved first
+# (testing.md, "M2 phone session").
+keep-images:
+	scripts/keep-images.sh $(DEPLOY)
+
+save-phone:
+	scripts/save-phone.sh system
+
+save-tables:
+	scripts/save-phone.sh tables
+
 # The bootloader refuses to flash system_b (a retrofit dynamic partition), so
 # the rootfs is installed from a RAM-booted system instead (decision 23).
 boot-ram:
@@ -92,4 +122,9 @@ install-b:
 flash-b:
 	fastboot flash boot_b $(BOOT_IMG)
 	fastboot set_active b
+	fastboot getvar slot-successful:b
 	fastboot reboot
+
+# The phone keeps the time across reboots, but not across a new rootfs (decision 37).
+set-clock:
+	ssh root@172.16.42.1 "sh /usr/libexec/sheen/clock.sh set $$(date +%s)"

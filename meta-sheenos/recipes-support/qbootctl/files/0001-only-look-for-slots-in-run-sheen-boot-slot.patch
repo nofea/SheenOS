@@ -1,0 +1,39 @@
+Only look for slots in /run/sheen/boot-slot
+
+qbootctl updates the entry of every slot partition that it finds in
+/dev/disk/by-partlabel: the bootloader, modem and vbmeta entries too. When
+the slot is marked unbootable, it even flips that flag on all of them,
+because it clears it with an exclusive or.
+
+SheenOS lets it touch boot_b only (decision 30). mark-boot-good.sh links
+just boot_a and boot_b in a private directory, and the tool skips every
+partition without a link. This also works without udev.
+
+Upstream-Status: Inappropriate [SheenOS-specific restriction]
+---
+diff --git a/bootctrl_impl.c b/bootctrl_impl.c
+index 5586f72..992a3e1 100644
+--- a/bootctrl_impl.c
++++ b/bootctrl_impl.c
+@@ -62,7 +62,7 @@
+ 
+ #include "bootctrl.h"
+ 
+-#define BOOTDEV_DIR	  "/dev/disk/by-partlabel"
++#define BOOTDEV_DIR	  "/run/sheen/boot-slot"
+ #define BOOT_IMG_PTN_NAME "boot_"
+ #define LUN_NAME_END_LOC  14
+ #define BOOT_SLOT_PROP	  "slot_suffix"
+diff --git a/gpt-utils.h b/gpt-utils.h
+index b496d70..43be4cf 100644
+--- a/gpt-utils.h
++++ b/gpt-utils.h
+@@ -90,7 +90,7 @@ static const char g_all_ptns[][MAX_GPT_NAME_SIZE + 1] = {
+ // No more than /dev/sdk
+ #define MAX_BLOCK_DEVICES 10
+ 
+-#define BOOT_DEV_DIR  "/dev/disk/by-partlabel"
++#define BOOT_DEV_DIR  "/run/sheen/boot-slot"
+ 
+ #define GPT_PTN_PATH_MAX sizeof(BOOT_DEV_DIR) + MAX_GPT_NAME_SIZE + 2
+ 

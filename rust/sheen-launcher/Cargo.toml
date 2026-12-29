@@ -1,0 +1,15 @@
+[package]
+publish = false
+name = "sheen-launcher"
+description = "Starts apps as the app user, on request from the compositor"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nix.workspace = true
+sheen-process = { path = "../sheen-process" }
+sheen-service-spec = { path = "../sheen-service-spec" }
