@@ -15,7 +15,7 @@ require recipes-sheenos/sheen-core/sheen-core-crates.inc
 
 DEPENDS = "libinput libxkbcommon udev virtual/libgbm"
 # These are opened at run time, so the build can't see that they are needed.
-RDEPENDS:${PN} = "libegl-mesa libgles2-mesa liberation-sans-regular"
+RDEPENDS:${PN} = "libegl-mesa libgles2-mesa liberation-sans-regular tzdata-core"
 
 do_install:append() {
     install -D -m 0644 ${UNPACKDIR}/70-sheen-compositor.rules \
