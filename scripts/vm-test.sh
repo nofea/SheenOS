@@ -18,6 +18,7 @@ VM_SERVICE=$(dirname "$0")/vm/runtime-dir.toml
 SERVICE=etc/sheen/services/vm-runtime-dir.toml
 VM_APP=$(dirname "$0")/vm/app.toml
 APP=etc/sheen/apps/vm-app.toml
+BOOT_GOOD=etc/sheen/services/boot-good.toml
 
 # A boot takes about 7 s; this leaves room for a busy PC.
 BOOT_SECONDS=90
@@ -86,6 +87,15 @@ install_rootfs() {
     add_file "$1" "$VM_GADGET" "$GADGET"
     add_file "$1" "$VM_SERVICE" "$SERVICE"
     add_file "$1" "$VM_APP" "$APP"
+
+    # The compositor can't run without a display, so no boot here would count as
+    # good. One VM watches the other services, one keeps the file as it is.
+    if [ "$1" = installed ]; then
+        debugfs -R "cat /$BOOT_GOOD" "$WORK/$1.ext4" 2>/dev/null | sed 's/"compositor", //' > "$WORK/boot-good.toml"
+        grep -q '.sh", "--dev", "dhcpd", "sshd"' "$WORK/boot-good.toml"
+        add_file "$1" "$WORK/boot-good.toml" "$BOOT_GOOD"
+    fi
+
     dd if="$WORK/$1.ext4" of="$WORK/$1.img" bs=$SECTOR seek=$SYSTEM_B_START conv=notrunc,sparse status=none
 }
 
@@ -101,6 +111,7 @@ make_ramdisk() {
 # Starts a VM in the background and sets QEMU_PID. The kernel has no PCI, hence
 # the "-device" variants on the memory-mapped bus. Its command line is built in.
 # That bus is in QEMU's old mode by default, which the touchscreen's driver refuses.
+# Its clock chip starts in 1970 like the phone's, and starts again when QEMU does.
 # Arguments: VM name, SSH port on the PC, further QEMU options.
 start_vm() {
     vm=$1
@@ -112,7 +123,7 @@ start_vm() {
         -drive "if=none,id=disk,format=raw,file=$WORK/$vm.img" -device virtio-blk-device,drive=disk \
         -netdev "user,id=net,net=172.16.42.0/24,host=172.16.42.2,hostfwd=tcp:127.0.0.1:$port-172.16.42.1:22" \
         -device virtio-net-device,netdev=net \
-        -global virtio-mmio.force-legacy=false -device virtio-multitouch-device "$@" &
+        -rtc base=1970-01-05T00:00:00 -global virtio-mmio.force-legacy=false -device virtio-multitouch-device "$@" &
     QEMU_PID=$!
 }
 
@@ -477,12 +488,13 @@ no_zombies() {
 VM
 }
 
-# The compositor keeps restarting in the VM, so its starts don't count.
+# The compositor keeps restarting in the VM, and so does boot-good, so their starts
+# don't count.
 # The inner shell's parent exits first, so PID 1 is the second supervisor's parent.
 second_supervisor_refused() {
     in_vm <<'VM'
 state() {
-    grep -E ' supervisor: |started, pid ' /run/sheen/log | grep -v ' compositor: '
+    grep -E ' supervisor: |started, pid ' /run/sheen/log | grep -vE ' (compositor|boot-good): '
 }
 
 before=$(state)
@@ -494,12 +506,35 @@ test "$before" = "$(state)"
 VM
 }
 
+# Mounting an empty partition is an error that only the kernel reports. BusyBox
+# asks the kernel to keep quiet about it unless told otherwise.
+kernel_errors_are_logged() {
+    in_vm <<'VM'
+mount -t ext4 -o ro,loud /dev/vda1 /tmp 2>/dev/null || true
+sleep 1
+grep ' kernel: ' /run/sheen/log
+grep -qE ' kernel: \[[0-9.]+\] EXT4-fs \(vda1\): ' /run/sheen/log
+VM
+}
+
 # Arguments: a line that boot-good logs.
 boot_good_says() {
     echo 'grep boot-good /run/sheen/log' | in_vm | grep "$1"
 }
 
+# The compositor keeps failing here, which is the only reason to refuse.
+boot_good_refuses() {
+    in_vm <<'VM'
+grep ' boot-good: ' /run/sheen/log
+grep -q ' boot-good: watching for 30 s: compositor dhcpd sshd$' /run/sheen/log
+grep -qE ' boot-good: (a service stopped or restarted|compositor is not running): not marking this boot as good$' /run/sheen/log
+
+if grep -q " boot-good: exited: code 0$" /run/sheen/log; then exit 1; fi
+VM
+}
+
 unchanged_table() {
+    echo sync | in_vm || return 1
     sfdisk --dump "$WORK/$vm.img" | diff "$WORK/$vm.table" -
 }
 
@@ -508,6 +543,49 @@ only_boot_b_marked() {
     echo sync | in_vm || return 1
     sed '/name="boot_b"/s/50,52"/50,52,54"/' "$WORK/$vm.table" > "$WORK/$vm.expected"
     sfdisk --verify "$WORK/$vm.img" && sfdisk --dump "$WORK/$vm.img" | diff "$WORK/$vm.expected" -
+}
+
+# Arguments: the start of a line that the clock service logs.
+clock_says() {
+    echo 'date; grep " clock: " /run/sheen/log' | in_vm | grep " clock: $1"
+}
+
+clock_is_unset() {
+    in_vm <<'VM'
+date
+test "$(date +%s)" -lt 1000000000
+VM
+}
+
+# Succeeds if the VM's time is within 5 s of the PC's.
+clock_is_right() {
+    now=$(echo 'date +%s' | in_vm) || return 1
+    difference=$((now - $(date +%s)))
+    echo "off by $difference s"
+    [ "$difference" -ge -5 ] && [ "$difference" -le 5 ]
+}
+
+sets_the_clock() {
+    echo "sh /usr/libexec/sheen/clock.sh set $(date +%s)" | in_vm && clock_is_right
+}
+
+clock_is_restored() {
+    clock_says 'the clock is restored' && clock_is_right
+}
+
+# QEMU started again, so the clock chip did too, as after an empty battery.
+lost_time_is_not_guessed() {
+    clock_says 'the RTC started again from zero' && clock_is_unset
+}
+
+# The home screen shows the time in the zone that the image was built for.
+time_zone_is_set() {
+    in_vm <<'VM'
+ls -lL /etc/localtime
+cat /etc/timezone
+date '+%z %Z'
+test -f /etc/localtime
+VM
 }
 
 clean_filesystem() {
@@ -558,13 +636,18 @@ installed_vm() {
     check "M2 4" "the test app starts and misses the compositor" test_app_starts
     check 18 "boot-good marks the slot" within 60 boot_good_says 'exited: code 0'
     check 18 "only boot_b's flag changed" only_boot_b_marked
+    check "M2 10" "the clock starts unset" clock_is_unset
+    check "M2 10" "the time zone's file is there" time_zone_is_set
+    check "M2 10" "the clock can be set" sets_the_clock
     check 13 "reboots with a clean filesystem" reboots
+    check "M2 10" "the time is back after a reboot" within 20 clock_is_restored
     check 13 "powers off" powers_off
 
     if stopped; then
         start_vm installed 22421
         check 13 "starts again" within "$BOOT_SECONDS" answers
         check 13 "clean filesystem after power off" clean_filesystem
+        check "M2 10" "no wrong time when the RTC lost its own" within 20 lost_time_is_not_guessed
     fi
 
     test "$failures" -eq 0
@@ -578,6 +661,10 @@ crash_vm() {
     check 4 "SSH with the key" within "$BOOT_SECONDS" answers
     test "$failures" -eq 0 || return 1
 
+    # First, before other services are killed.
+    check 18 "boot-good refuses while the compositor fails" within 90 boot_good_refuses
+    check 18 "no slot is marked" unchanged_table
+    check NFR-07 "the kernel's errors are in the log" kernel_errors_are_logged
     check FR-05 "a runtime directory is safe to share" runtime_dir_is_shared_safely
     check FR-05 "a runtime directory is fresh after a crash" runtime_dir_survives_a_crash
     check "M2 9" "every app's program is there" app_programs_exist
