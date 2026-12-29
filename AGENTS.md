@@ -26,6 +26,12 @@ M1 (boot to own init + USB SSH): done 2026-12-22, including its follow-ups (kern
 booted). M2 (display, compositor, touch) is in progress, see roadmap.md. Install flow: `make boot-ram`, `make install-b`, then
 `make flash-b` (decision 23).
 
+## Asking the owner
+
+- Whenever you need the owner's input (a decision, an approval, a phone step), ask with the form tool (`AskUserQuestion` in
+  Claude Code), never only as text in a reply: the owner doesn't notice those. This includes questions passed on from a subagent.
+- One question per form, with the recommended option first. Put the context it needs in the form itself.
+
 ## Phone safety (hard rules)
 
 - SheenOS goes only to `boot_b` and `system_b`. Slot A holds stock Android that no longer boots: it is not a
