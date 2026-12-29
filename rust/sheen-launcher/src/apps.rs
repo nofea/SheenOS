@@ -305,9 +305,11 @@ mod tests {
     /// Apps get a fixed environment, no way to gain rights, and none of the launcher's input.
     #[test]
     fn t13_an_app_starts_clean() {
+        // Shell built-ins only: the CI container has no grep in an app's PATH.
         let app = app(
             "env",
-            "env; grep NoNewPrivs /proc/self/status; read -r x || echo no input",
+            "env; while read -r x; do case $x in NoNewPrivs*) echo \"$x\";; esac; done < /proc/self/status; \
+             read -r x || echo no input",
         );
         let mut child = app_command(&app, &me()).spawn().unwrap();
         let mut output = String::new();
