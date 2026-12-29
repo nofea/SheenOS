@@ -7,7 +7,7 @@ the one before it to boot.
 | Milestone | Status |
 |-----------|--------|
 | M1 Boot to own init + USB SSH | **Done 2026-12-22.** All 15 on-device checks pass on rootfs `20261222005817`; check 14 was changed by the owner (decision 24) |
-| M2 Display, compositor, touch | In progress |
+| M2 Display, compositor, touch | **Done 2026-12-29.** All 18 on-device checks pass on rootfs `20261229110922`; the owner confirmed 30 s for the boot and changed the touch target to 80 ms |
 | M3 D-Bus, modem: SMS and data, Wi-Fi | Not started |
 | M4 Audio and voice calls | Not started |
 | M5 Core apps (GTK4) | Not started |
@@ -78,23 +78,22 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   `/dev/console` doesn't change on the phone. Works in the VM, and M1 check 1 passed on the phone in a RAM boot (2026-12-22).
 - [x] A directory and package for services that every image ships (`services/base`, `sheen-services`), separate from
   `services/dev`. `make services-check` validates `base` alone, because it must work without the dev services, and then
-  both as one set (FR-07, FR-12). `boot-good` stays in `dev` for now: it watches dhcpd and sshd, which only dev images
-  have. It moves with the compositor.
-- [ ] eudev as a supervised service, plus a run-once service that runs `udevadm trigger` and `udevadm settle`.
-  **Works in a RAM boot on the phone (2026-12-22, testing.md);** M2 check 2 waits for the compositor. The
+  both as one set (FR-07, FR-12). `boot-good` moved here on 2026-12-29, once it also watched the
+  compositor.
+- [x] eudev as a supervised service, plus a run-once service that runs `udevadm trigger` and `udevadm settle`.
+  **Passed on the installed image (2026-12-29).** The
   compositor starts after that one, because a running eudev doesn't mean the devices are ready. Add the needed
   kernel module packages to the image: display, GPU, touch, battery, charger, RTC, the display clocks
   (`SDM_DISPCC_845`) and `evdev` (built in on 6.11.3, a module on 7.x; without it there is no `/dev/input/event*`). The supervisor gives a service
   only its primary group, so the udev rules must fit that (FR-20, FR-21, decision 27). Update the "no udev" comments
   in `init-manager-sheen.inc` and `install-system-b.sh`. Verified by `make services-check` and M2 checks 1–2.
-- [ ] GPU firmware recipe `firmware-google-sargo`, pinned by commit and checksum (FR-20, NFR-05, decision 26), plus
+- [x] GPU firmware recipe `firmware-google-sargo`, pinned by commit and checksum (FR-20, NFR-05, decision 26), plus
   `a630_sqe.fw` and `a630_gmu.bin` from oe-core's `linux-firmware-qcom-adreno-a630` (the same names on 7.3.7).
-  **Loads on the phone (RAM boot, 2026-12-22);** check 3 waits for the compositor.
+  **Passed on the installed image (2026-12-29).**
   The device tree asks for `qcom/sdm670/sargo/a615_zap.mbn`. The kernel also loads it in the split form that Google ships, so pmaports' extra join step isn't needed. Verified by bitbake's checksum check
   in `make build` and M2 check 3.
-- [ ] Mesa with freedreno, EGL, GLES and GBM, and only the distro features they need, `opengl` and `wayland` (FR-20,
-  decision 21). **`kmscube` runs on `FD615` at 59.9 fps (RAM boot, 2026-12-22);** check 3 waits for the
-  compositor. `kmscube` (`bitbake kmscube`, copied to the phone by hand, never in an image) tests the GPU without a compositor. M2 check 3.
+- [x] Mesa with freedreno, EGL, GLES and GBM, and only the distro features they need, `opengl` and `wayland` (FR-20,
+  decision 21). **Passed on the installed image (2026-12-29).** `kmscube` (`bitbake kmscube`, copied to the phone by hand, never in an image) tests the GPU without a compositor. M2 check 3.
 - [x] RAM-boot image size: installing and recovery both depend on it (decisions 23, 24), and modules, Mesa and firmware
   make it bigger. The bootloader's `max-download-size` is 256 MiB (`0x10000000`, read on 2026-12-22; with Mesa,
   modules and firmware the image is 23 MB). A RAM boot of this image worked on 2026-12-22, and the build now fails
@@ -106,38 +105,41 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
   decision 33). Doesn't block M2.
 - [x] Shared directory for the Wayland socket (decision 32, FR-05): the `runtime_dir_group` setting in the supervisor, and
   the accounts `compositor` and `app`. Host tests `fr05_*` and `make vm-test`; with the real socket in M2 check 16.
-- [ ] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user
-  (FR-20, T9, T11). **Draws on the panel with the GPU and shows the test app (RAM boot, 2026-12-23, testing.md).** In the
-  VM, which has no display, it names the cause and is retried. Still open: `boot-good`. A udev rule gives the display card and the input event nodes to the compositor's own group, because
-  they are in two groups by default and a service gets only one. Move `boot-good` to `services/base` and
-  add the compositor to the services it watches (decision
-  30); dev images still have to watch sshd too. Host tests for logic, M2 checks 3–5.
-- [ ] Input: touch, gestures, power and volume keys (FR-21). **Touch, the swipe home, the power key and the
-  volume bar work on the phone (RAM boot, 2026-12-23, testing.md);** the installed image is still to do. Host tests for gesture and key logic, M2 checks 6–8.
-- [ ] Shell: app grid and launcher, status bar, volume level (FR-22, M2 part). **The status bar and the app grid pass their
-  host tests (2026-12-23); not run on the phone yet.** Host tests for layout, app list and
+- [x] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user
+  (FR-20, T9, T11). **Passed on the installed image (2026-12-29).** In the
+  VM, which has no display, it names the cause and is retried. `boot-good` is in `services/base` and watches the compositor
+  too; it marked the slot on the phone (M1 check 18, 2026-12-29). A udev rule gives the display card and the input event nodes to the compositor's own group, because
+  they are in two groups by default and a service gets only one. Host tests for logic, M2 checks 3–5.
+- [x] Input: touch, gestures, power and volume keys (FR-21). **Passed on the installed
+  image (2026-12-29).** Host tests for gesture and key logic, M2 checks 6–8.
+- [x] Shell: app grid and launcher, status bar, volume level (FR-22, M2 part). **Passed on the installed
+  image (2026-12-29).** Host tests for layout, app list and
   battery parsing, M2 checks 9–11.
-- [ ] App launcher service: starts an app from the root-owned app list as the app user, on request from the compositor
-  only (FR-22, T11, T13, decisions 29 and 36; design in architecture.md *How apps are started*). **`sheen-launcher` passes
-  its host tests and the VM test (2026-12-23);** not run on the phone yet. M2 checks 9, 14 and 16.
-- [ ] Clock (owner, 2026-12-22): a make command sets the phone's time from the PC over SSH; the time zone is a build
+- [x] App launcher service: starts an app from the root-owned app list as the app user, on request from the compositor
+  only (FR-22, T11, T13, decisions 29 and 36; design in architecture.md *How apps are started*). **Passed on
+  the installed image (2026-12-29).** M2 checks 9, 14 and 16.
+- [x] Clock (owner, 2026-12-22): a make command sets the phone's time from the PC over SSH; the time zone is a build
   setting, by default `Asia/Kolkata` (owner, 2026-12-23), and must stay easy to change. The kernel reads the phone's RTC at boot, but the RTC can't be set: the device tree gives the driver no
   place to store an offset, so the clock starts in January 1970 (seen 2026-12-22). SheenOS has to store the offset in a
-  root-owned file when the time is set, and apply it at boot. The RTC keeps counting across a reboot (2026-12-23); check
-  a power-off first. Network time follows in M3, a time zone setting in M5 (FR-22).
+  root-owned file when the time is set, and apply it at boot. The RTC keeps counting across a reboot (2026-12-23) and
+  a power-off (2026-12-29). Built as decision 37: `make set-clock`, the `clock` service and `DEFAULT_TIMEZONE`. **Passed on the installed image
+  (2026-12-29).** Network time follows in M3, a time zone setting in M5 (FR-22).
   M2 check 10.
-- [ ] Failure behaviour of the display stack (GPU firmware, panel or touch missing; compositor crash loop): SSH stays up
-  and the log names the cause (NFR-07). M2 check 17.
-- [ ] Wayland test app of our own in Rust, dev images only (owner, 2026-12-22; FR-20, FR-22, FR-12). It draws with the GPU,
+- [x] Failure behaviour of the display stack (GPU firmware, panel or touch missing; compositor crash loop): SSH stays up
+  and the log names the cause (NFR-07). **The supervisor copies the kernel's errors into the log, because only the kernel names
+  missing firmware. Passed on the phone (2026-12-29); a missing display is covered by the VM test.** M2 checks 17 and 18 (touchscreen).
+- [x] Wayland test app of our own in Rust, dev images only (owner, 2026-12-22; FR-20, FR-22, FR-12). It draws with the GPU,
   animates, shows where it is touched and logs the GL renderer. A touch changes the brightness of a large area, so
-  a 240 fps video shows the response (NFR-08). It has its own package, and the build fails
+  a slow-motion video shows the response (NFR-08). It has its own package, and the build fails
   if an image without `SHEEN_DEV_IMAGE` contains it (`sheen-dev-only.bbclass`, tried on 2026-12-22). It follows the Wayland protocol strictly: neither it nor the compositor may be
-  adapted to a mistake of the other. **Runs on
-  the phone at 59.9 fps and shows where it is touched (RAM boots, 2026-12-23).** M2 checks 4 and 9.
-- [ ] Measure boot-to-home time and touch latency, and have the owner confirm or change both targets
-  (NFR-02, NFR-08). M2 checks 12–13.
-- [ ] Touch controller recovery, only if it's needed: postmarketOS reloads the `rmi_i2c` driver after I2C errors on
+  adapted to a mistake of the other. **Passed on
+  the installed image (2026-12-29).** M2 checks 4 and 9.
+- [x] Measure boot-to-home time and touch latency, and have the owner confirm or change both targets
+  (NFR-02, NFR-08). M2 checks 12–13. **2026-12-29: 16 to 17 s, target 30 s confirmed; about 70 ms, target changed from 50 to 80 ms.**
+- [x] Touch controller recovery, only if it's needed: postmarketOS reloads the `rmi_i2c` driver after I2C errors on
   sargo (`reload-rmi-touch` in pmaports). Check whether kernel 7.x still shows those errors first (FR-21).
+  **Not needed as far as seen (2026-12-29):** no such error in any boot that was checked, on 2026-12-22, 12-23 and 12-29. That is thin
+  evidence, because the longest of those boots ran for about 9.5 minutes, so it stays on the watch list (architecture.md *Open items*).
 
 **Exit:** a Wayland client renders GPU-accelerated; touch and the buttons work; boot time and touch latency are measured
 and meet the targets the owner confirmed; the M2 on-device checklist passes.
@@ -147,6 +149,13 @@ and meet the targets the owner confirmed; the M2 on-device checklist passes.
 **Scope:** dbus-broker as a supervised service; firmware package (`firmware-google-sargo` sources as
 pmaports pins them); qrtr, rmtfs, tqftpserv, pd-mapper; ModemManager; a `sheen-telephony` D-Bus client
 library on zbus; Wi-Fi (ath10k firmware, iwd or wpa_supplicant: decision card at M3 start).
+**Decide at the start:** network time is untrusted input that ends up in a stored file and is restored at every boot. Decide its source
+and how it is authenticated, the limits for a value that is accepted, which process may write `/var/lib/sheen/clock` (only root can
+now), and an acceptance criterion in FR-22.
+**Tasks carried over:**
+- [ ] Network time. It has to correct the clock that `make set-clock` and the `clock` service set, and store the new time in
+  `/var/lib/sheen/clock`, so that the restore at boot stays right (decision 37).
+
 **Requirements:** FR-22 (signal indicator), FR-30, FR-31, FR-35.
 **Exit:** SMS round-trip; cellular data with Wi-Fi off; Wi-Fi joins WPA2.
 
@@ -200,6 +209,9 @@ or the slot is never marked good (decision 30).
 **Scope:** RAUC or SWUpdate (decision card at M9 start); bundle signing outside the repo; boot-count
 fallback; `sheenos-image` release recipe without `sheen-dev-access`; log export in settings.
 **Tasks carried over:**
+- [ ] Shorter touch delay (NFR-08; owner, 2026-12-29): let apps draw later in each screen refresh, so that they use fresher touches. Estimated from
+  the code, not measured: about 8 ms less than the 70 ms of M2. Look at it together with handing windows straight to the display
+  hardware (architecture.md *How the compositor shows apps*).
 - [ ] Automatic fallback (FR-71): SheenOS marks slot B good (decision 30), but nothing clears that flag when the same
   build later stops booting, and slot A holds nothing bootable. Decide how the update tool and `boot-good` share this.
 

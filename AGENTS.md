@@ -23,8 +23,11 @@ can't learn quickly from the code.
 ## Status
 
 M1 (boot to own init + USB SSH): done 2026-12-22, including its follow-ups (kernel 7.3.7, supervisor lock, marking slot B as
-booted). M2 (display, compositor, touch) is in progress, see roadmap.md. Install flow: `make boot-ram`, `make install-b`, then
-`make flash-b` (decision 23).
+booted). M2 (display, compositor, touch): done 2026-12-29 on rootfs `20261229110922`, which is also the known-good set. Next: M3
+(D-Bus, modem, Wi-Fi), whose open decisions are in roadmap.md. The smithay update waits for its next release.
+
+Install flow (decision 23): `make vm-test`, `make keep-images`, `make boot-ram`, `make save-phone`, `make install-b`, then `make flash-b`,
+all from the kept images (`DEPLOY=...`). The steps are in testing.md, *M2 phone session*.
 
 ## Asking the owner
 
@@ -38,8 +41,9 @@ booted). M2 (display, compositor, touch) is in progress, see roadmap.md. Install
   fallback. Recovery is fastboot, a RAM boot and reinstalling slot B (NFR-01).
 - Never write the bootloader, `vbmeta_*`, `persist`, `modem_*` or EFS partitions, and never `fastboot oem lock`.
   Losing EFS or modem data can permanently break calls.
-- The partition table is off limits too, except `boot_b`'s slot flags, which only the `boot-good` service changes
-  (decision 30). Never run `qbootctl` by hand, and never link more than `boot_a` and `boot_b` for it.
+- The partition table is off limits too, except the slot flags, which change in exactly two ways: the `boot-good` service
+  marks `boot_b` (decision 30), and the bootloader's own `fastboot set_active b` in `make flash-b`, run by the owner.
+  Never run `qbootctl` by hand, and never link more than `boot_a` and `boot_b` for it.
 - Flashing is the owner's call: give the commands, don't run `fastboot flash` unprompted.
 - Fastboot mode: unplug the cable (USB power turns the phone back on), hold **Power + Volume Down** until fastboot
   appears, then plug straight into the PC, not through a hub (the link drops).
@@ -54,7 +58,7 @@ booted). M2 (display, compositor, touch) is in progress, see roadmap.md. Install
 | `meta-sheenos/` | Yocto layer: machine `sargo`, distro `sheenos`, kernel, boot image class, images |
 | `kas/sargo.yml` | Upstream layers, pinned to commits |
 | `ci/` | Podman CI image, built from the same devenv files |
-| `scripts/` | Host-side glue scripts (`install-system-b.sh`, `vm-test.sh`), shellchecked by `make check` |
+| `scripts/` | Host-side glue scripts (`install-system-b.sh`, `save-phone.sh`, `vm-test.sh`), shellchecked by `make check` |
 | `docs/specs/` | The specs above |
 | `build/`, `layers/` | Yocto output and fetched layers (git-ignored) |
 
@@ -69,7 +73,10 @@ make check               # before every commit: fmt, clippy -D warnings, tests, 
 make ci                  # the same checks in the podman CI image, as GitHub Actions runs them
 make parse               # quick bitbake parse in kas-container
 SHEEN_DEV_AUTHORIZED_KEYS=~/.ssh/id_ed25519.pub make build   # phone image; takes an hour or more
-make vm-test             # boot the built image in QEMU (about a minute); run it before any phone session
+make vm-test             # boot the built image in QEMU (about 90 s); run it before any phone session
+make keep-images         # right after vm-test: copy the tested images out of build/, to install from (DEPLOY=...)
+make save-phone          # RAM boot, only reads: copy slot B and the partition tables to the PC before an install
+make set-clock           # set the phone's time over SSH; needed again after every install-b (decision 37)
 ```
 
 The build log is in `build/build.log` when the build runs in the background. Images land in

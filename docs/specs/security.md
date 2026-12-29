@@ -24,6 +24,7 @@ so treat them as unverified until someone checks them.
 | User data: messages, contacts, call history, Flatpak app data | Private. Exposure harms the owner |
 | Ability to call and send SMS | Abuse costs money and can impersonate the owner. Emergency calls must always work |
 | System integrity: rootfs, kernel, update chain | A compromised OS sees everything |
+| Copies of slot B on the PC (`~/.local/share/sheenos/phone`) | They hold the phone's SSH host key; the folder is private to the user |
 | Dev SSH private key (on the PC) | Root on every dev image built with its public key |
 
 ## Trust boundaries
@@ -47,7 +48,7 @@ so treat them as unverified until someone checks them.
 | T6 | Malicious update installed | 5 | Signed A/B bundles, signature checked before the slot is written (FR-72), rollback (FR-71) | M9 |
 | T7 | Compromised or vulnerable dependency | 5 | Pinned sources (NFR-05), `cargo deny` advisories and licenses in CI for the platforms we build for (decision 34), Yocto `SRC_URI` checksums, firmware pinned by commit | M1 (ongoing) |
 | T8 | Secret committed to the repo | 5 | `gitleaks` in CI; `.gitignore` excludes `*.key`, `*.pem`, `*.pub`; the dev key is copied into `build/` at build time | M1 |
-| T9 | A buggy service takes down the system | — | PID 1 is tiny and restarts the supervisor; services are in cgroups, run as their configured user, with an empty environment (`PATH`, and the runtime directory for a service that shares one, whose path the service file can't choose, decision 32). Residual (owner, 2026-12-21): the three M1 dev services (usb-gadget, udhcpd, dropbear) run as root because they must (configfs writes; port 67 and a raw socket; switching to the logged-in user per SSH session), and they are dev-image only (FR-12). Every service from M2 on gets its own user unless its file states why it needs root | M1 |
+| T9 | A buggy service takes down the system | — | PID 1 is tiny and restarts the supervisor; services are in cgroups, run as their configured user, with an empty environment (`PATH`, and the runtime directory for a service that shares one, whose path the service file can't choose, decision 32). Residual (owner, 2026-12-21): the three M1 dev services (usb-gadget, udhcpd, dropbear) run as root because they must (configfs writes; port 67 and a raw socket; switching to the logged-in user per SSH session), and they are dev-image only (FR-12). Every service from M2 on gets its own user unless its file states why it needs root; `clock` does, because only root may set the clock (decision 37) | M1 |
 | T10 | Supervisor or init privilege mistakes | — | `setgroups(0)` before `setuid`, process group per service, no `unsafe` without a SAFETY comment, `panic = "abort"` in release | M1 |
 | T11 | A malicious or broken Wayland client crashes the compositor, reads another client's content or grabs input | 4 | Client requests are untrusted input, validated by smithay and by our own handlers; no screen-capture, input-injection or other privileged protocol is offered; apps run as a separate user that can reach the Wayland socket and the GPU render node, but not the input or display nodes (decision 29). Only the app user gets to the socket: its directory shuts out other users, and the compositor checks the peer's credentials. Apps can't replace or delete the socket (decision 32); the compositor runs as its own non-root user (decision 27). Residual: the shell shares the process, so a crash also takes down open apps (decision 25). Anything that runs as the app user can connect, and the compositor can't always tell which app it is, so nothing may depend on that (decision 32) | M2 |
 | T12 | A compromised device manager or GPU blob | 5 | eudev runs as root because it loads modules and sets device permissions; it comes from oe-core and gets its security updates there. The GPU firmware is pinned by commit and checksum (decision 26) | M2 |
@@ -59,7 +60,7 @@ so treat them as unverified until someone checks them.
 - **Rust:** `unsafe` only with a `// SAFETY:` comment stating the invariant. No `unwrap`/`expect` on
   external input. Every input has explicit limits (see the service file limits in architecture.md).
   Code between fork and exec does not allocate.
-- **Input validation where data enters:** service and app files (typed parse, unknown keys rejected), SMS and
+- **Input validation where data enters:** the time from the PC and the stored one (`clock.sh`: whole numbers with limits, or the clock stays as it is), service and app files (typed parse, unknown keys rejected), SMS and
   network data (M3), D-Bus messages (typed through zbus).
 - **No command strings:** processes start through `exec` argument vectors, never through a shell with joined strings.
 - **Secrets:** none in the repo, image or logs. Build-time keys come from the environment
@@ -80,7 +81,7 @@ so treat them as unverified until someone checks them.
 
 ## Accepted risks
 
-The owner accepted the kernel risk on 2026-12-21 and the recovery, supervisor, partition table and `cgmath` risks on 2026-12-22. The bootloader risk is still proposed and waits for the owner's explicit acceptance.
+The owner accepted the kernel risk on 2026-12-21, the recovery, supervisor, partition table and `cgmath` risks on 2026-12-22, and the missing recovery files on 2026-12-29. The bootloader risk is still proposed and waits for the owner's explicit acceptance.
 
 | Risk | Reason | Accepted by | Date | Revisit when |
 |------|--------|-------------|------|--------------|
@@ -88,8 +89,9 @@ The owner accepted the kernel risk on 2026-12-21 and the recovery, supervisor, p
 | 6.11.3 kernel is past upstream support | It is the version whose config is known to boot sargo | Owner | 2026-12-21 | **Closed 2026-12-22:** kernel 7.3.7 (decision 28) passed M1 checks 1–16 on the phone |
 | No second system boots by itself, so a broken slot B leaves the phone unusable until it is recovered with a PC and a cable (decision 24) | Slot A's Android doesn't boot, the owner doesn't need postmarketOS, and recovery from fastboot is proven | Owner | 2026-12-22 | M9 adds the automatic A/B fallback (FR-71), or the phone becomes the daily driver earlier |
 | A second `sheen-supervisor` that root starts in the background can pass the start guard, kill the running services and compete with the real one, dropping SSH until a reboot | It takes root and a deliberate start by hand; normal boots, crashes and restarts are not affected. Reproduced in a container | Owner | 2026-12-22 | **Closed 2026-12-22:** the single-instance lock passed M1 check 16 on the phone |
-| A small third-party C program (`qbootctl`) runs as root and writes `boot_b`'s flags in the partition table (T14, decision 30). It doesn't check the table's checksums before it writes, and it leaves the spare copy of the entries out of step (architecture.md *Open items*) | Without it the phone needs a PC after about three boots. A verified copy of the table is on the PC | Owner | 2026-12-22 | M9 chooses the update tool, which may bring its own slot handling |
+| A small third-party C program (`qbootctl`) runs as root and writes `boot_b`'s flags in the partition table (T14, decision 30). It doesn't check the table's checksums before it writes, and it leaves the spare copy of the entries out of step (architecture.md *Open items*) | Without it the phone needs a PC after about three boots. The copy of the table that was on the PC is lost; a new one is saved before the next install | Owner | 2026-12-22 | M9 chooses the update tool, which may bring its own slot handling |
 | The compositor depends on `cgmath`, an unmaintained maths crate (RUSTSEC-2026-0196, T7, decision 33). `cargo deny` ignores this one advisory; every other unmaintained crate still fails the check | smithay 0.7.1, the newest release, needs it. The advisory reports no vulnerability, and smithay's unreleased code no longer uses it | Owner | 2026-12-22 | The next smithay release: update, and remove the exception from `rust/deny.toml` |
+| No known-good images and no copy of the partition tables exist until the M2 image has passed its checks. A damaged partition table can't be restored from a copy | The files from M1 are lost. Every image is tested in the VM and then in a RAM boot, which writes nothing, before it is installed. Before the first write, slot B is read to the PC and can be put back; that it holds a build that passed M1 is unconfirmed until then. The tables are saved for comparison only (testing.md, *M2 phone session*) | Owner | 2026-12-29 | **Closed 2026-12-29:** the M2 image passed its checks on slot B and is the known-good set. Slot B's earlier system and the tables were saved before the install |
 
 ## Pending decisions
 
