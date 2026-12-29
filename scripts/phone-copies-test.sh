@@ -36,6 +36,14 @@ expect() {
     fi
 }
 
+# Changes one byte for certain: the files are random, so any fixed value could be there
+# already. Arguments: file, offset.
+flip_byte() {
+    value=$(od -An -tu1 -j "$2" -N 1 "$1" | tr -d ' ')
+    # shellcheck disable=SC2059 # the format is the byte
+    printf "\\$(printf %o $((255 - value)))" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
+
 # --- Images ------------------------------------------------------------------
 
 mkdir -p "$WORK/deploy" "$WORK/bin"
@@ -198,7 +206,7 @@ expect "EFS check on the installed system" 0 "the EFS data is unchanged" "$SCRIP
 
 # A copy made after a change must not become the reference.
 echo 0:2 > "$WORK/phone/root"
-printf X | dd of="$WORK/phone/dev/mmcblk0p47" bs=1 seek=77 conv=notrunc 2>/dev/null
+flip_byte "$WORK/phone/dev/mmcblk0p47" 77
 expect "EFS check: a later copy" 0 "Saved in $SAVED/" "$SCRIPTS/save-phone.sh" system
 expect "EFS data changed" 1 "modemst2 DIFFERS" "$SCRIPTS/check-efs.sh"
 grep -qF "STOP" "$WORK/output" || fail "EFS data changed: no instruction to stop"
@@ -208,7 +216,7 @@ new_phone
 "$SCRIPTS/save-phone.sh" system > /dev/null
 folder=$(echo "$SAVED"/*-system)
 chmod u+w "$folder/fsg.img"
-printf X | dd of="$folder/fsg.img" bs=1 conv=notrunc 2>/dev/null
+flip_byte "$folder/fsg.img" 0
 expect "EFS check: a damaged reference" 1 "is damaged" "$SCRIPTS/check-efs.sh"
 
 new_phone
