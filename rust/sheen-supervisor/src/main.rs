@@ -2,13 +2,14 @@
 //!
 //! Started by `sheen-init`. Loads service files from `/etc/sheen/services`,
 //! kills whatever a previous supervisor left running, starts the services in
-//! dependency order, restarts them by policy, and logs their output to
-//! `/run/sheen/log`. `SIGTERM` stops every service and exits.
+//! dependency order, restarts them by policy, and logs their output and the
+//! kernel's errors to `/run/sheen/log`. `SIGTERM` stops every service and exits.
 //!
 //! `sheen-supervisor --check <dir>...` validates services directories, taken
 //! together as the one set that an image would start, and exits; `make check`
 //! runs it so a broken service file fails on the PC instead of at boot.
 
+mod kernel_log;
 mod lock;
 mod logbook;
 mod runner;
@@ -140,6 +141,7 @@ fn run() -> ExitCode {
         &format!("sheen-supervisor {} starting", env!("CARGO_PKG_VERSION")),
     );
     install_stop_handler(&logbook);
+    kernel_log::copy_errors(&logbook);
 
     // A broken lock file is no reason to leave the phone without services,
     // SSH included; only the protection against a second supervisor is lost.
