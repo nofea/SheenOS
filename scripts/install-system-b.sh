@@ -47,7 +47,10 @@ done
 
 test -n "$found" || { echo "no system_b partition" >&2; exit 1; }
 
-if grep -q "^/dev/$found " /proc/mounts; then
+# The root filesystem is listed as /dev/root, so its device number is compared too.
+root=$(mountpoint -d /)
+
+if grep -q "^/dev/$found " /proc/mounts || [ "$root" = "$(cat "/sys/class/block/$found/dev")" ]; then
     echo "/dev/$found is mounted: boot with 'make boot-ram' first" >&2
     exit 1
 fi
