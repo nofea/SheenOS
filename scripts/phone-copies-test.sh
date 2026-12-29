@@ -1,7 +1,8 @@
 #!/bin/sh
 # Proves that the copies made before an install are complete, or refused: the images
-# (keep-images.sh), the phone's slot B and partition tables (save-phone.sh), and the
-# comparison of two tables (compare-tables.sh) (NFR-01, T14).
+# (keep-images.sh), the phone's slot B, EFS data and partition tables (save-phone.sh),
+# and the comparison of two tables (compare-tables.sh) and of the EFS data
+# (check-efs.sh) (NFR-01, FR-38, T14, T18).
 # Usage: phone-copies-test.sh
 set -eu
 
@@ -61,8 +62,8 @@ while [ "$1" = -o ]; do shift 2; done
 shift
 fake() { sed "s#/dev/mmc#$WORK/phone/dev/mmc#g; s#/sys/class#$WORK/phone/sys/class#g; s#/etc/sheen#$WORK/phone#g; s#/proc/mounts#$WORK/phone/mounts#g"; }
 
-if [ "$*" = "sh -s" ]; then
-    fake | sh -s
+if [ "$1 $2" = "sh -s" ]; then
+    fake | "$@"
 else
     echo "$*" | fake > "$WORK/command"
     echo "$*" >> "$WORK/commands"
@@ -99,6 +100,11 @@ new_phone() {
     echo backup | dd of="$WORK/phone/dev/mmcblk0" bs=512 seek=$((SECTORS - 1)) conv=notrunc 2>/dev/null
     add_partition mmcblk0p14 boot_b 259:6
     add_partition mmcblk0p69 system_b 259:61
+    add_partition mmcblk0p13 boot_a 259:5
+    add_partition mmcblk0p12 fsg 259:4
+    add_partition mmcblk0p42 fsc 259:34
+    add_partition mmcblk0p46 modemst1 259:38
+    add_partition mmcblk0p47 modemst2 259:39
 }
 
 new_phone
@@ -106,19 +112,28 @@ expect "save slot B" 0 "Saved in $SAVED/" "$SCRIPTS/save-phone.sh" system
 folder=$(echo "$SAVED"/*-system)
 cmp "$folder/$NAME-boot.img" "$WORK/phone/dev/mmcblk0p14" || fail "save slot B: wrong boot image"
 cmp "$folder/$NAME.rootfs.ext4" "$WORK/phone/dev/mmcblk0p69" || fail "save slot B: wrong rootfs"
+cmp "$folder/boot_a.img" "$WORK/phone/dev/mmcblk0p13" || fail "save slot B: wrong boot_a"
+cmp "$folder/fsg.img" "$WORK/phone/dev/mmcblk0p12" || fail "save slot B: wrong fsg"
+cmp "$folder/fsc.img" "$WORK/phone/dev/mmcblk0p42" || fail "save slot B: wrong fsc"
+cmp "$folder/modemst1.img" "$WORK/phone/dev/mmcblk0p46" || fail "save slot B: wrong modemst1"
+cmp "$folder/modemst2.img" "$WORK/phone/dev/mmcblk0p47" || fail "save slot B: wrong modemst2"
 grep -q table "$folder/gpt-primary.bin" || fail "save slot B: wrong table"
 grep -q backup "$folder/gpt-backup.bin" || fail "save slot B: wrong backup table"
 test "$(stat -c %a "$SAVED")" = 700 || fail "save slot B: others can read the folder"
-test "$(wc -l < "$folder/SHA256SUMS")" -eq 4 || fail "save slot B: wrong checksums"
+test "$(wc -l < "$folder/SHA256SUMS")" -eq 9 || fail "save slot B: wrong checksums"
 
-# Nothing that writes may ever be sent.
-if grep -vE '^(dd if=/dev/[^ ]*( (bs|skip|count)=[0-9M]+)* 2>/dev/null|sha256sum /dev/[a-z0-9]+)$' "$WORK/commands"; then
-    fail "save slot B: an unexpected command was sent"
-fi
+# Nothing that writes may ever be sent. Arguments: test name.
+only_reads() {
+    if grep -vE '^(dd if=/dev/[^ ]*( (bs|skip|count)=[0-9M]+)* 2>/dev/null|sha256sum /dev/[a-z0-9]+|cat /sys/class/block/mmcblk0/size)$' "$WORK/commands"; then
+        fail "$1: an unexpected command was sent"
+    fi
+}
+
+only_reads "save slot B"
 
 new_phone
 echo 259:61 > "$WORK/phone/root"
-expect "slot B in use" 1 "system_b is in use" "$SCRIPTS/save-phone.sh" system
+expect "slot B in use" 1 "a partition is in use" "$SCRIPTS/save-phone.sh" system
 test ! -e "$SAVED" || fail "slot B in use: something was saved"
 expect "install on slot B in use" 1 "is mounted" "$SCRIPTS/install-system-b.sh" "$WORK/deploy/$NAME-boot.img"
 expect "tables of the installed system" 0 "Saved in $SAVED/" "$SCRIPTS/save-phone.sh" tables
@@ -137,7 +152,17 @@ expect "another disk" 1 "the disk has 1000 sectors" "$SCRIPTS/save-phone.sh" sys
 
 new_phone
 echo '4096; reboot' > "$WORK/phone/sys/class/block/mmcblk0p69/size"
+expect "a size with a command in it" 1 "unexpected answer" "$SCRIPTS/save-phone.sh" system
+
+new_phone
+echo '40x96' > "$WORK/phone/sys/class/block/mmcblk0p69/size"
 expect "a size that isn't a number" 1 "unexpected number" "$SCRIPTS/save-phone.sh" system
+
+for mode in system tables; do
+    new_phone
+    rm "$WORK/phone/dev-image"
+    expect "another system, $mode" 1 "not a SheenOS dev image" "$SCRIPTS/save-phone.sh" "$mode"
+done
 
 new_phone
 truncate -s 1000 "$WORK/phone/dev/mmcblk0p69"
@@ -148,7 +173,53 @@ new_phone
 : > "$WORK/phone/unstable"
 expect "a table that changes" 1 "two readings of gpt-primary.bin differ" "$SCRIPTS/save-phone.sh" system
 
+for name in modemst1 fsc boot_a; do
+    new_phone
+    rm -r "$(dirname "$(grep -lx "PARTNAME=$name" "$WORK"/phone/sys/class/block/*/uevent)")"
+    expect "no $name partition" 1 "no $name" "$SCRIPTS/save-phone.sh" system
+done
+
 expect "unknown mode" 1 "usage" "$SCRIPTS/save-phone.sh" other
+
+# --- EFS data ----------------------------------------------------------------
+
+new_phone
+expect "EFS check without a copy" 1 "no copy of the EFS data" "$SCRIPTS/check-efs.sh"
+expect "EFS check: first copy" 0 "Saved in $SAVED/" "$SCRIPTS/save-phone.sh" system
+first=$SAVED/20260101-000000-system
+mv "$SAVED"/*-system "$first"
+rm "$WORK/commands"
+expect "EFS data unchanged" 0 "the EFS data is unchanged" "$SCRIPTS/check-efs.sh"
+grep -qF "$first" "$WORK/output" || fail "EFS data unchanged: the reference isn't named"
+only_reads "EFS data unchanged"
+
+echo 259:61 > "$WORK/phone/root"
+expect "EFS check on the installed system" 0 "the EFS data is unchanged" "$SCRIPTS/check-efs.sh"
+
+# A copy made after a change must not become the reference.
+echo 0:2 > "$WORK/phone/root"
+printf X | dd of="$WORK/phone/dev/mmcblk0p47" bs=1 seek=77 conv=notrunc 2>/dev/null
+expect "EFS check: a later copy" 0 "Saved in $SAVED/" "$SCRIPTS/save-phone.sh" system
+expect "EFS data changed" 1 "modemst2 DIFFERS" "$SCRIPTS/check-efs.sh"
+grep -qF "STOP" "$WORK/output" || fail "EFS data changed: no instruction to stop"
+grep -qF "modemst1 is unchanged" "$WORK/output" || fail "EFS data changed: the others aren't reported"
+
+new_phone
+"$SCRIPTS/save-phone.sh" system > /dev/null
+folder=$(echo "$SAVED"/*-system)
+chmod u+w "$folder/fsg.img"
+printf X | dd of="$folder/fsg.img" bs=1 conv=notrunc 2>/dev/null
+expect "EFS check: a damaged reference" 1 "is damaged" "$SCRIPTS/check-efs.sh"
+
+new_phone
+mkdir -p "$SAVED/20250101-000000-system.unfinished" "$SAVED/20250101-000001-system"
+: > "$SAVED/20250101-000000-system.unfinished/modemst1.img"
+expect "EFS check: older folders without a finished EFS copy" 1 "no copy of the EFS data" "$SCRIPTS/check-efs.sh"
+"$SCRIPTS/save-phone.sh" system > /dev/null
+expect "EFS check: skips them" 0 "the EFS data is unchanged" "$SCRIPTS/check-efs.sh"
+
+rm -r "$WORK/phone/sys/class/block/mmcblk0p42"
+expect "EFS check: a partition is missing" 1 "no fsc" "$SCRIPTS/check-efs.sh"
 
 # --- Tables ------------------------------------------------------------------
 

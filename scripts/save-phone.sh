@@ -1,17 +1,18 @@
 #!/bin/sh
 # Copies what an install changes from the phone to the PC. Only reads from the phone.
 #   system  both partition tables, boot_b and system_b, as a set that install-b and
-#           flash-b can put back. The phone must run the RAM-boot image, so that
-#           system_b isn't in use.
+#           flash-b can put back, boot_a (FR-53) and the modem's EFS data (FR-38). The
+#           phone must run the RAM-boot image, so that system_b isn't in use.
 #   tables  only the partition tables, from the installed system, to compare them.
 # Usage: save-phone.sh system|tables
 set -eu
 
 MODE=${1:-}
-PHONE=root@172.16.42.1
 NAME=sheenos-image-dev-sargo
 # Only the host test sets this.
 SAVED=${SAVED:-$HOME/.local/share/sheenos/phone}
+# shellcheck source=scripts/phone-lib.sh
+. "$(dirname "$0")/phone-lib.sh"
 
 # The Pixel 3a's eMMC. Another size means another device or a wrong reading.
 DISK_SECTORS=122142720
@@ -19,39 +20,17 @@ DISK_SECTORS=122142720
 BACKUP_START=$((DISK_SECTORS - 33))
 
 case $MODE in
-    # Every RAM boot has a new host key, which must not get into known_hosts.
-    system) KEY_OPTIONS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" ;;
-    # The installed system keeps its key, so that is checked (decision 22).
-    tables) KEY_OPTIONS="" ;;
+    # Every RAM boot has a new host key; the installed system keeps its own.
+    system) phone=phone_unchecked; names="boot_b system_b boot_a $EFS_PARTITIONS" ;;
+    tables) phone=phone_checked; names=boot_b ;;
     *) echo "usage: save-phone.sh system|tables" >&2; exit 1 ;;
 esac
-
-# Runs a command on the phone.
-# Arguments: the command.
-phone() {
-    # shellcheck disable=SC2086 # several options, or none
-    ssh $KEY_OPTIONS -o LogLevel=ERROR -o ConnectTimeout=10 "$PHONE" "$@"
-}
-
-# Stops with a message. Arguments: message.
-stop() {
-    echo "$1" >&2
-    exit 1
-}
-
-# Stops unless a value from the phone is a plain number, as it goes into commands.
-# Arguments: value.
-must_be_number() {
-    case $1 in
-        '' | *[!0-9]*) stop "unexpected number from the phone: '$1'" ;;
-    esac
-}
 
 # Reads a part of the phone's disk twice and stops if the copies differ.
 # Arguments: first sector, number of sectors, file name.
 save_table() {
     for copy in "$3" again; do
-        phone "dd if=/dev/mmcblk0 bs=512 skip=$1 count=$2 2>/dev/null" > "$copy"
+        "$phone" "dd if=/dev/mmcblk0 bs=512 skip=$1 count=$2 2>/dev/null" > "$copy"
         test "$(stat -c %s "$copy")" -eq $(($2 * 512)) || stop "$3 is incomplete"
     done
 
@@ -63,68 +42,27 @@ save_table() {
 # Arguments: kernel name, number of sectors, file name.
 save_partition() {
     echo "Reading $3 ($(($2 / 2048)) MiB)"
-    phone "dd if=/dev/$1 bs=4M 2>/dev/null" > "$3"
+    "$phone" "dd if=/dev/$1 bs=4M 2>/dev/null" > "$3"
     test "$(stat -c %s "$3")" -eq $(($2 * 512)) || stop "$3 is incomplete"
-    expected=$(phone "sha256sum /dev/$1")
+    expected=$("$phone" "sha256sum /dev/$1")
     actual=$(sha256sum < "$3")
     test "${expected%% *}" = "${actual%% *}" || stop "$3 differs from the phone's /dev/$1"
 }
 
-# Prints the number of sectors of the disk, then kernel name and sectors of boot_b
-# and of system_b. Refuses if one of the partitions isn't there exactly once.
-answer=$(phone sh -s <<'EOF'
-set -eu
-test -f /etc/sheen/dev-image || { echo "not a SheenOS dev image" >&2; exit 1; }
-answer=$(cat /sys/class/block/mmcblk0/size)
-
-for name in boot_b system_b; do
-    found=""
-
-    for uevent in /sys/class/block/*/uevent; do
-        if grep -qx "PARTNAME=$name" "$uevent"; then
-            test -z "$found" || { echo "more than one $name partition" >&2; exit 1; }
-            found=$(basename "$(dirname "$uevent")")
-        fi
-    done
-
-    test -n "$found" || { echo "no $name partition" >&2; exit 1; }
-    answer="$answer $found $(cat "/sys/class/block/$found/size")"
-done
-
-# The root filesystem is listed as /dev/root, so its device number is compared too.
-root=$(mountpoint -d /)
-
-if grep -q "^/dev/$found " /proc/mounts || [ "$root" = "$(cat "/sys/class/block/$found/dev")" ]; then
-    echo "$answer in-use"
-else
-    echo "$answer free"
-fi
-EOF
-)
-
-read -r disk_sectors boot boot_sectors system system_sectors state rest <<EOF
-$answer
-EOF
-
-for number in "$disk_sectors" "$boot_sectors" "$system_sectors"; do
-    must_be_number "$number"
-done
-
-for device in "$boot" "$system"; do
-    case $device in
-        mmcblk0p[0-9] | mmcblk0p[0-9][0-9]) ;;
-        *) stop "unexpected device name from the phone: '$device'" ;;
-    esac
-done
-
-test -z "$rest" || stop "unexpected answer from the phone: '$answer'"
+disk_sectors=$("$phone" "cat /sys/class/block/mmcblk0/size")
+must_be_number "$disk_sectors"
 test "$disk_sectors" -eq "$DISK_SECTORS" || stop "the disk has $disk_sectors sectors, not $DISK_SECTORS"
 
-if [ "$MODE" = system ] && [ "$state" != free ]; then
-    stop "system_b is in use: boot with 'make boot-ram' first"
+# shellcheck disable=SC2086 # several names
+partitions=$(find_partitions "$phone" $names)
+
+if [ "$MODE" = system ]; then
+    case $partitions in
+        *" in-use"*) stop "a partition is in use, system_b on the installed system: boot with 'make boot-ram' first" ;;
+    esac
 fi
 
-# system_b holds the phone's SSH host key.
+# system_b holds the phone's SSH host key, and the EFS data its identity.
 umask 077
 mkdir -p "$SAVED"
 folder=$SAVED/$(date +%Y%m%d-%H%M%S)-$MODE
@@ -136,13 +74,25 @@ save_table 0 34 gpt-primary.bin
 save_table "$BACKUP_START" 33 gpt-backup.bin
 
 if [ "$MODE" = system ]; then
+    sectors=$(echo "$partitions" | awk '{ sum += $3 } END { printf "%d", sum }')
     # 1 GiB is left over for the PC itself.
-    needed=$(((boot_sectors + system_sectors) / 2 + 1048576))
+    needed=$((sectors / 2 + 1048576))
     available=$(df -Pk . | awk 'NR == 2 { print $4 }')
     test "$available" -gt "$needed" || stop "not enough space here: $needed KiB needed, $available KiB free"
 
-    save_partition "$boot" "$boot_sectors" "$NAME-boot.img"
-    save_partition "$system" "$system_sectors" "$NAME.rootfs.ext4"
+    while read -r name device size _; do
+        case $name in
+            # The names that install-b and flash-b look for.
+            boot_b) file=$NAME-boot.img ;;
+            system_b) file=$NAME.rootfs.ext4 ;;
+            *) file=$name.img ;;
+        esac
+
+        # ssh would otherwise read the list that this loop reads.
+        save_partition "$device" "$size" "$file" < /dev/null
+    done <<EOF
+$partitions
+EOF
 fi
 
 checksums=$(sha256sum -- *)

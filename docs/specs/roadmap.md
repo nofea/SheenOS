@@ -168,7 +168,7 @@ because some of those need later tasks too.
   test on sample reports, one for each rule.
 - [ ] `make save-phone` also copies the EFS partitions and `boot_a`, and `make check-efs` compares the four checksums with the first copy (FR-38, T18). It only
   reads, and works in a RAM boot and on the installed system. Host test `scripts/phone-copies-test.sh`. **The owner makes the first copy from the M2 known-good image
-  before any M3 image goes on the phone, also from RAM.**
+  before any M3 image goes on the phone, also from RAM.** *Built 2026-12-29:* the oldest folder with EFS copies is the reference.
 - [ ] `sheen-data`: the `data` service with its states, and `make setup-data` (FR-51, T1, T19, decision 44). Host tests for the protocol, the character set, the limits and the
   choice of partition. `make vm-test` gets a `userdata` partition and a dev-only program that sends the passphrase, as `sheen-launch` does for the launcher: set up, unlock,
   wrong passphrase, reboot, a refusal of every other partition, and a killed supervisor before and after the unlock.
