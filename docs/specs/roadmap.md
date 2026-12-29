@@ -1,17 +1,20 @@
 # SheenOS roadmap
 
 Status: Approved 2026-12-07. Each milestone ends with its on-device checklist in
-[testing.md](testing.md) passing on the phone. Milestones run in order, because each one needs
-the one before it to boot.
+[testing.md](testing.md) passing on the phone. Milestones run in order, which is
+the owner's choice. The task list of a milestone is written when it starts; until then its section holds the scope and what must not be forgotten.
+
+Codes used in the specs: *FR* and *NFR* are requirements ([requirements.md](requirements.md)), *decision N* is a row in [architecture.md](architecture.md#key-decisions), *T* is a threat ([security.md](security.md#threat-model)), *M* is a milestone ([roadmap.md](roadmap.md)).
+A *developer image* has SSH over USB and test tools; a *release image* has neither.
 
 | Milestone | Status |
 |-----------|--------|
 | M1 Boot to own init + USB SSH | **Done 2026-12-22.** All 15 on-device checks pass on rootfs `20261222005817`; check 14 was changed by the owner (decision 24) |
 | M2 Display, compositor, touch | **Done 2026-12-29.** All 18 on-device checks pass on rootfs `20261229110922`; the owner confirmed 30 s for the boot and changed the touch target to 80 ms |
-| M3 D-Bus, modem: SMS and data, Wi-Fi | Not started |
+| M3 Encrypted data, D-Bus, modem: SMS and data, Wi-Fi | In progress since 2026-12-29 |
 | M4 Audio and voice calls | Not started |
 | M5 Core apps (GTK4) | Not started |
-| M6 Encrypted data partition, read-only rootfs, lock screen | Not started |
+| M6 Read-only rootfs, lock screen | Not started |
 | M7 Power management | Not started |
 | M8 Flatpak and portals | Not started |
 | M9 Signed A/B updates, release image | Not started |
@@ -60,7 +63,7 @@ re-run on the phone before any display work):
 - [x] Mark slot B as successfully booted after a good boot (NFR-01, decision 30, T14; owner, 2026-12-22). Blocked M2
   display work. Host test `scripts/mark-boot-good-test.sh`, M1 checks 17–19
   passed 2026-12-22. Automatic fallback stays in M9 (FR-71).
-- [ ] Add a `ramoops` DT node if boot debugging needs it (optional; doesn't block M2).
+- Moved to M9: a `ramoops` DT node for boot debugging.
 
 ## M2: Display, compositor, touch
 
@@ -101,8 +104,7 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 - [x] Build setup for the compositor (NFR-05, decision 33): smithay 0.7.1, host libraries in `devenv.nix`, and a recipe
   of its own. Builds with Rust 1.100.1 (`make check`, `make ci`) and Yocto's 1.94.1 (2026-12-22). `cargo deny` still
   fails on another unmaintained crate and on another license, tried in throwaway copies.
-- [ ] At the next smithay release: update, and remove the `cgmath` exception from `rust/deny.toml` (owner, 2026-12-22;
-  decision 33). Doesn't block M2.
+- Moved to M3: the next smithay release, which drops the `cgmath` exception from `rust/deny.toml` (decision 33).
 - [x] Shared directory for the Wayland socket (decision 32, FR-05): the `runtime_dir_group` setting in the supervisor, and
   the accounts `compositor` and `app`. Host tests `fr05_*` and `make vm-test`; with the real socket in M2 check 16.
 - [x] `sheen-compositor`: DRM/KMS output at the panel's native resolution, Wayland clients, own non-root user
@@ -144,26 +146,67 @@ on-screen volume level. A small GPU-drawn, touch-reactive Wayland test app, in d
 **Exit:** a Wayland client renders GPU-accelerated; touch and the buttons work; boot time and touch latency are measured
 and meet the targets the owner confirmed; the M2 on-device checklist passes.
 
-## M3: D-Bus, modem, Wi-Fi
+## M3: Encrypted data, D-Bus, modem, Wi-Fi
 
-**Scope:** dbus-broker as a supervised service; firmware package (`firmware-google-sargo` sources as
-pmaports pins them); qrtr, rmtfs, tqftpserv, pd-mapper; ModemManager; a `sheen-telephony` D-Bus client
-library on zbus; Wi-Fi (ath10k firmware, iwd or wpa_supplicant: decision card at M3 start).
-**Decide at the start:** network time is untrusted input that ends up in a stored file and is restored at every boot. Decide its source
-and how it is authenticated, the limits for a value that is accepted, which process may write `/var/lib/sheen/clock` (only root can
-now), and an acceptance criterion in FR-22.
-**Tasks carried over:**
-- [ ] Network time. It has to correct the clock that `make set-clock` and the `clock` service set, and store the new time in
-  `/var/lib/sheen/clock`, so that the restore at boot stays right (decision 37).
+**Scope** (owner, 2026-12-29). The design is in architecture.md, *Networking, modem and data (M3)*.
+- **Preparation:** newer pins, the check for known flaws (decision 45), a copy of the EFS partitions (decision 41).
+- **Encrypted data partition** (decision 44), moved here from M6, with the passphrase prompt and its keyboard in the shell; `make verify-phone` (T2).
+- **Service privileges** (decision 46).
+- **Network and modem:** `dbus-daemon` (38), modem and Wi-Fi firmware (41), `efs-guard`, `rmtfs`, `tqftpserv`, ModemManager, NetworkManager with wpa_supplicant (39),
+  firewall (42), network time (40), `sheen-telephony` and the signal indicator (43).
 
-**Requirements:** FR-22 (signal indicator), FR-30, FR-31, FR-35.
-**Exit:** SMS round-trip; cellular data with Wi-Fi off; Wi-Fi joins WPA2.
+**Not in M3:** apps for messages and settings (M5), so SMS and Wi-Fi are used with `mmcli` and `nmcli` over SSH; SIM PIN entry (M6, with the lock
+screen; the owner tests with a SIM without a PIN); calls (M4); waking on SMS (M7); roaming (M5).
+**Requirements:** FR-05 (privileges), FR-08 (`/data`), FR-22 (signal indicator), FR-30, FR-31, FR-35 to FR-38, FR-51, FR-53, NFR-01, NFR-02, NFR-05, NFR-06 (C packages), NFR-07.
+**Tasks**, in this order; each is built test-first. A task is *built* when its host, build and VM checks pass (note the commit), and ticked after the phone session that runs its M3 checks,
+because some of those need later tasks too.
+- [ ] Refresh all pins, add the meta-openembedded layers to `kas/sargo.yml`, and update smithay if a release without `cgmath` is out (M2). (NFR-05, decisions 39 and
+  45.) `make pins-check`, `make build` and `make vm-test` before anything else changes.
+- [ ] Known flaws, the data (NFR-06, T7, decision 45): newest databases at each build, as the one exception to the pin check; only flaws in kernel code that we compile; then a first
+  triage, with the exceptions shown to the owner.
+- [ ] Known flaws, the gate: our own step that reads the report, applies the limits and the exception list, and fails; `make keep-images` refuses images that failed. Host
+  test on sample reports, one for each rule.
+- [ ] `make save-phone` also copies the EFS partitions and `boot_a`, and `make check-efs` compares the four checksums with the first copy (FR-38, T18). It only
+  reads, and works in a RAM boot and on the installed system. Host test `scripts/phone-copies-test.sh`. **The owner makes the first copy from the M2 known-good image
+  before any M3 image goes on the phone, also from RAM.**
+- [ ] `sheen-data`: the `data` service with its states, and `make setup-data` (FR-51, T1, T19, decision 44). Host tests for the protocol, the character set, the limits and the
+  choice of partition. `make vm-test` gets a `userdata` partition and a dev-only program that sends the passphrase, as `sheen-launch` does for the launcher: set up, unlock,
+  wrong passphrase, reboot, a refusal of every other partition, and a killed supervisor before and after the unlock.
+- [ ] `sheen-init` unmounts `/data` at shutdown (FR-08). `make vm-test`: unlock, write, reboot, unlock, no journal recovery.
+- [ ] Passphrase prompt and keyboard in the shell (FR-51, T19). Host tests for layout, keys and every allowed character, M3 checks 1 to 4. M5 decides whether apps get the same keyboard.
+- [ ] `make verify-phone` (FR-53, T2). Host test on throwaway images for every kind of change in FR-53; M3 check 22.
+- [ ] Service privileges in the supervisor, the settings in every existing service file, the udev rule for disks, and io_uring off in `sheen.cfg` (FR-05, T4, T9, T17, T18, decision 46). It adds the
+  `qrtr` module, or every attempt would fail for the wrong reason. Host tests, and `make vm-test` on real processes, not over SSH, whose limits are `sshd`'s: each service's capabilities; a
+  QRTR socket opens in a dev-only service with `modem_socket` and is refused in one without and in an app that the launcher started; a root service can't write outside `write_paths` or open a disk.
+- [ ] `bus-dir`, `dbus` and `bus-ready`, and a policy that denies by default (decision 38, T17). `make vm-test` with stand-in services: own cgroup, refused calls, no signals to
+  users that aren't named.
+- [ ] Firewall and its kernel modules (nf_tables, conntrack, reject) (FR-36, T15). `make vm-test` on a second network interface, with a listener, over TCP, UDP, IPv4 and IPv6,
+  and a stand-in service that must not start with broken rules.
+- [ ] Firmware for the modem, the IPA and Wi-Fi in `firmware-google-sargo`, and the kernel modules in `sargo.conf`, `qrtr` and `qcom_pd_mapper` included (decision 41,
+  NFR-05). Checksums in `make build`, whose size check also keeps the RAM-boot image below the bootloader's limit (NFR-01); the files and modules are in the image.
+- [ ] `efs-guard`, `rmtfs` and `tqftpserv`, pinned by commit (FR-38, NFR-01, T18). `make services-check` fails without `-r`; `make vm-test` proves the guard on
+  throwaway partitions, never on the phone. M3 checks 5 and 6. Find out what the modem can reach in memory (T12).
+- [ ] ModemManager, its policy and log level (FR-30, NFR-07, T4, T17). It recovers after the bus is killed. M3 check 7, with the modem turned on by hand until `sheen-telephony` is there.
+- [ ] `sheen-telephony`, only what decision 43 lists (FR-22, FR-30, T4, T17). Host tests against a private bus, for which `devenv.nix` gets `dbus-daemon`. M3 check 8.
+- [ ] Signal indicator in the status bar; the compositor keeps running without the service or a modem (FR-22). Host tests, M3 check 16.
+- [ ] NetworkManager and wpa_supplicant, their policy, log level and state in `/data` (FR-31, FR-35, NFR-07, T17). They recover after the bus is killed, and don't start
+  with broken firewall rules. `curl`, `mmcli`, `nmcli` and the `dbus` tools in developer images only. M3 checks 9 to 15.
+- [ ] Network time (FR-37, decisions 37 and 40, T16; carried over from M2). Host tests next to `scripts/clock-test.sh` for every refusal in FR-37,
+  `make vm-test`, M3 check 17.
+- [ ] Failure behaviour (NFR-02, NFR-07): M3 checks 18 to 21. `make vm-test` boots without modem and Wi-Fi hardware.
+
+**Exit:** the M3 on-device checklist passes. Its core: the data opens only with the passphrase, an SMS round-trip, cellular data with Wi-Fi off, Wi-Fi joins WPA2,
+nothing reaches the phone from outside, and the EFS data is unchanged.
 
 ## M4: Audio and voice calls
 
 **Scope:** PipeWire + WirePlumber; ALSA UCM for sdm670 (`alsa-ucm-conf-qcom-sdm670`); call-audio
 routing (open upstream problem, pmaports #3044).
-**Requirements:** FR-32, FR-34.
+**Tasks carried over:**
+- [ ] Connect the volume keys to the sound (M2 only shows a level).
+
+**Open at M4 start:** first look at the state of pmaports #3044 (no sound in calls on this phone); if it is still unsolved, the owner decides whether M5 may start before calls work. Also: what happens to a call when the compositor or the supervisor restarts.
+**Requirements:** FR-32, FR-34 (without the Flatpak player, which is M8).
 **Exit:** 2-minute call with audio both ways; media playback.
 
 ## M5: Core apps
@@ -172,6 +215,13 @@ routing (open upstream problem, pmaports #3044).
 **Requirements:** FR-22, FR-40.
 **Open at M5 start:** no requirement covers an on-screen keyboard, which messages and contacts need. The compositor closes
 pop-ups at once (M2), and apps with menus need them: decide how they work before the first app is built.
+Also open: how the core apps reach the modem and network services although all apps share one user (security.md *Pending decisions*), what GTK
+apps need in their environment, and whether they need a session bus. Decide which task each app must do for FR-40.
+**Tasks carried over:**
+- [ ] Time zone setting (M2).
+- [ ] Joining Wi-Fi networks and a switch for roaming in the settings app (M3).
+- [ ] Before messages are stored: a recovery key or a copy of the LUKS header, and fixed user IDs for `/data` (M3).
+
 **First independent clients:** until now only our own test app has used the compositor, so a mistake that both share stays
 hidden. The GTK apps are the first clients we didn't write. Expect protocol bugs to show up here (accepted by the owner,
 2026-12-22).
@@ -179,18 +229,20 @@ hidden. The GTK apps are the first clients we didn't write. Expect protocol bugs
 
 ## M6: Data protection
 
-**Scope:** read-only rootfs (dm-verity: format decision card at M6 start); LUKS2 argon2id `userdata`;
-passphrase prompt at boot (needs an initramfs or an early unlock step); lock screen with PIN and rate
-limiting; emergency call from the lock screen.
+**Scope:** read-only rootfs (dm-verity: format decision card at M6 start); lock screen with PIN and rate limiting; SIM PIN entry (needs a requirement of its own first); emergency call
+from the lock screen. The encrypted partition and its prompt moved to M3 (decision 44).
+**Decide at the start:** where the stored time and the SSH host key live on a read-only rootfs (architecture.md *Open items*); whether emergency calls
+work at the passphrase prompt.
 **Note:** `boot-good` compares `/` with `system_b`. Under dm-verity `/` is a mapped device, so that check must change,
 or the slot is never marked good (decision 30).
-**Requirements:** FR-33, FR-50, FR-51, FR-52.
-**Exit:** data unreadable without the passphrase; `/` read-only; emergency (test) number dialable while locked.
+**Requirements:** FR-33, FR-50, FR-52.
+**Exit:** `/` read-only; emergency (test) number dialable while locked.
 
 ## M7: Power
 
 **Scope:** s2idle; wake sources (modem IRQ, RTC, power key); D-Bus wake-lock service.
 **Tasks carried over:**
+- [ ] Waking on an SMS, not only on a call (M3, FR-61).
 - [ ] `poweroff` with the USB cable plugged in: stay off, or show a charging screen, instead of starting
   SheenOS again after about 15 s (found in M1, architecture.md *Open items*).
 
@@ -201,7 +253,11 @@ or the slot is never marked good (decision 30).
 
 **Scope:** Flatpak + bubblewrap on the data partition; xdg-desktop-portal with a SheenOS backend
 (file chooser, notifications); D-Bus policy.
-**Requirements:** FR-41.
+**Tasks carried over:**
+- [ ] Read Flatpak `.desktop` files into the app list (decision 36), and reload the list without restarting the compositor.
+- [ ] Decide what happens to file permissions that a Flatpak asks for without a portal (FR-41).
+
+**Requirements:** FR-34 (Flatpak player), FR-41.
 **Exit:** a Flathub app installs and is confined to portal-granted files.
 
 ## M9: Signed A/B updates and release image
@@ -212,6 +268,10 @@ fallback; `sheenos-image` release recipe without `sheen-dev-access`; log export 
 - [ ] Shorter touch delay (NFR-08; owner, 2026-12-29): let apps draw later in each screen refresh, so that they use fresher touches. Estimated from
   the code, not measured: about 8 ms less than the 70 ms of M2. Look at it together with handing windows straight to the display
   hardware (architecture.md *How the compositor shows apps*).
+- [ ] Boot from either slot: today the kernel and `boot-good` know only `system_b` (architecture.md *Open items*). Revise NFR-01, FR-53, decision 30, T2 and T14 with it.
+- [ ] On a release image, which has no SSH: how to set a badly wrong clock and set up the data partition. Recovery uses a developer image.
+- [ ] SSH in release images, and refusing older signed updates (security.md *Pending decisions*).
+- [ ] Logs of failed boots: decide about `ramoops` (NFR-07).
 - [ ] Automatic fallback (FR-71): SheenOS marks slot B good (decision 30), but nothing clears that flag when the same
   build later stops booting, and slot A holds nothing bootable. Decide how the update tool and `boot-good` share this.
 

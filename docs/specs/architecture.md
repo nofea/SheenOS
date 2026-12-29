@@ -1,12 +1,15 @@
 # SheenOS architecture
 
-Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07, 23 on 2026-12-21, 24–34 on 2026-12-22, 35 and 36 on 2026-12-23, 37 on 2026-12-29).
+Status: Approved 2026-12-07 (decisions 1–15 on 2026-12-06, 16–22 on 2026-12-07, 23 on 2026-12-21, 24–34 on 2026-12-22, 35 and 36 on 2026-12-23, 37–46 on 2026-12-29).
 Related: [requirements.md](requirements.md) · [security.md](security.md) · [roadmap.md](roadmap.md) · [testing.md](testing.md)
+
+Codes used in the specs: *FR* and *NFR* are requirements ([requirements.md](requirements.md)), *decision N* is a row in [architecture.md](architecture.md#key-decisions), *T* is a threat ([security.md](security.md#threat-model)), *M* is a milestone ([roadmap.md](roadmap.md)).
+A *developer image* has SSH over USB and test tools; a *release image* has neither.
 
 ## Overview
 
 SheenOS is a Linux-based daily-driver OS for the Google Pixel 3a (`sargo`: Snapdragon 670, Adreno 615,
-4 GB RAM, 64 GB eMMC, A/B partitions). It reuses the mainline kernel, the firmware and the modem and
+4 GB RAM, 64 GB eMMC, A/B partitions). It reuses the mainline kernel, the firmware and the modem, network and
 audio daemons, and owns everything from PID 1 upward: init, the service supervisor, the Wayland
 compositor and shell, and the core apps.
 
@@ -24,9 +27,9 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 4 | Build | Yocto 6.0 "wrynose" LTS (bitbake 2.18 + openembedded-core), pinned with kas | Reproducible images, and A/B update tooling (RAUC/SWUpdate) exists as layers |
 | 5 | Language | Rust for all own code | Memory safety in PID 1 and in code that parses SMS and network data |
 | 6 | Graphics | Own Wayland compositor and shell on smithay, Mesa freedreno | App isolation, GPU acceleration, runs existing Wayland apps |
-| 7 | Telephony | ModemManager (+ qrtr, rmtfs, tqftpserv, pd-mapper) over D-Bus via zbus | Known to do SMS and data on sargo. Call audio is an open problem (pmaports #3044) |
+| 7 | Telephony | ModemManager (+ qrtr, rmtfs, tqftpserv, pd-mapper) over D-Bus via zbus | Known to do SMS and data on sargo. Call audio is an open problem (pmaports #3044). *Note 2026-12-29: the kernel has its own QRTR name server and pd-mapper, so those two programs aren't shipped* |
 | 8 | Updates | Signed A/B slot images with boot-count fallback | A bad build can't leave the owner without a phone |
-| 9 | Data | Read-only signed rootfs; LUKS2 (argon2id) data partition with a passphrase at boot; separate lock-screen PIN | The bootloader stays unlocked, so encryption is the only protection for a stolen phone |
+| 9 | Data | Read-only signed rootfs; LUKS2 (argon2id) data partition with a passphrase at boot; separate lock-screen PIN | The bootloader stays unlocked, so encryption is the only protection for a stolen phone. The data partition moved to M3 (decision 44) |
 | 10 | Apps | Core apps (dialer, SMS, contacts, settings) in the OS image; everything else Flatpak on the data partition | Emergency calls never depend on a Flatpak update |
 | 11 | App toolkit | GTK4 + libadwaita via gtk-rs | Adaptive mobile widgets, matches Flathub apps |
 | 12 | Init | Tiny PID 1 (`sheen-init`) plus own supervisor (`sheen-supervisor`, TOML service files) | A supervisor bug restarts the supervisor instead of panicking the kernel |
@@ -45,7 +48,7 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 25 | Shell process | The mobile shell (home screen, launcher, status bar) is a module inside the `sheen-compositor` process, drawn by the compositor itself; it is not a Wayland client | One service, the least latency for NFR-08, no privileged shell protocol to restrict, and the M6 lock screen can't be bypassed by crashing a client. Trade-off accepted by the owner: a shell bug takes down the compositor and the open apps, and the shell doesn't use GTK. Chosen by the owner 2026-12-22 |
 | 26 | GPU firmware | Packaged in M2, GPU files only: the signed `a615_zap` blob from `TheMuppets/proprietary_vendor_google_sargo` at the commit pmaports pins, plus the Adreno files oe-core's `linux-firmware` packages. All other firmware stays in M3 | The Adreno 615 can't start without the signed zap shader, so FR-20 depends on it. The blob is proprietary: fetched at build time with a checksum, never committed. Sharing built images publicly needs a licensing check first. Chosen by the owner 2026-12-22 |
 | 27 | Device manager | eudev (oe-core recipe) as a supervised root service: loads kernel modules, sets device permissions and feeds libinput. The display, GPU and touch drivers stay modules. `sheen-compositor` runs as its own non-root user with access only to the display and input devices | libinput needs udev, and M3 and M4 have devices to manage too. Drivers built into the kernel would ask for GPU firmware before the rootfs is mounted. Trade-off accepted by the owner: one more root daemon written in C, and some boot time. Chosen by the owner 2026-12-22 |
-| 28 | Kernel source (7.x) | sdm670-mainline tag `sdm670-v7.3.7`, pinned to its commit, with the config pmaports ships for that version plus `sheen.cfg` | Same approach as decision 18, on a newer kernel: pmaports packages 7.3.7 for sargo (checked 2026-12-22). The 6.11.3 known-good images stay the recovery set until 7.x passes the M1 checklist. The owner chose the move and the tag on 2026-12-22; the config source follows decision 18 |
+| 28 | Kernel source (7.x) | sdm670-mainline tag `sdm670-v7.3.7`, pinned to its commit, with the config pmaports ships for that version plus `sheen.cfg` | Same approach as decision 18, on a newer kernel: pmaports packages 7.3.7 for sargo (checked 2026-12-22). The 6.11.3 images stayed the recovery set until 7.x passed the M1 checklist (now decision 24). The owner chose the move and the tag on 2026-12-22; the config source follows decision 18 |
 | 29 | App user and launching | Apps run as their own non-root user, separate from the compositor's. A small root service, the app launcher, does only this: the compositor asks it over a local socket to start an installed app by its ID, and it starts that app as the app user | A non-root compositor can't switch users, and apps sharing its user could read touch input and the screen. The supervisor stays unchanged in its role. The launcher accepts only IDs from the root-owned app list, never a command line, and only the compositor's user can reach its socket. Trade-off accepted by the owner: one more root process to maintain. Chosen by the owner 2026-12-22 |
 | 30 | Marking the slot good | Once per boot, the `boot-good` service sets slot B's "successful" flag with `qbootctl` 0.2.2, pinned to its commit. A good boot means: `/` is `system_b` (so never in a RAM boot), and the services named in the service file ran for 30 s without a restart. Since 2026-12-29 those are the compositor, and dhcpd and sshd in developer images only (named after `--dev`). A service that is missing or whose file is broken counts as not running, so the slot stays unmarked. Consequence: a display fault alone now keeps a new install unmarked, and after about three boots the phone stops in fastboot, although SSH works. It can't tell a kernel from `boot_b` from the same image started with `fastboot boot`, so `-boot.img` must only be flashed, never RAM-booted. The tool is patched to look for partitions only in `/run/sheen/boot-slot`, where the script links just `boot_a` and `boot_b` | Without the flag the bootloader gives up on the slot after about three boots and stops in fastboot (seen 2026-12-22). postmarketOS uses qbootctl on sargo. The tool normally handles every `_b` entry, and has a bug that flips the "unbootable" flag on all of them if the slot is marked unbootable; the private directory keeps it to `boot_b`. Trade-off accepted by the owner: a small third-party C program that runs as root and writes the partition table. Chosen by the owner 2026-12-22; the definition of a good boot and the patch are delegated decisions |
 | 31 | VM test | `make vm-test` boots the built image in QEMU (`virt` machine, emulated ARM64) before it goes on the phone. It uses the phone's own kernel and throwaway copies of the rootfs with a few files changed: a VM version of `usb-gadget.sh`, because the VM has a virtio network card and no USB, a test service, a test app, and in one VM a `boot-good` that doesn't watch the compositor (2026-12-29; list in testing.md). No display. It has a touchscreen, whose driver (`VIRTIO_INPUT`) is in the kernel only for this (2026-12-23). It runs locally after `make build`, never in CI, and QEMU sits in its own devenv profile so the CI image stays small | It finds a broken init, supervisor, service or image in minutes, without a phone session. It can't show that the bootloader, the device tree or any phone hardware works, so a VM pass never ticks an on-device check. The VM gets only disk image files, never a disk of the PC, and its SSH port listens on `127.0.0.1` only. A display in the VM is decided after the compositor's design. Chosen by the owner 2026-12-22 |
@@ -55,6 +58,15 @@ Never delete a row. Mark a replaced row *Superseded by #N*.
 | 35 | Text library and font | The shell draws its texts with `parley` 0.13.0 (only the feature `std`), which places the letters, and `swash` 0.2.11 (`std` and `render`), which draws them. The font is Liberation Sans Regular 2.1.5, unmodified, from the package `liberation-sans-regular`. The shell loads this one file and never looks for other fonts. A missing or damaged font is a message in the log, and the shell runs without texts. A text is cut to 64 characters, and control characters become spaces | Owner's requirements: free to use and redistribute (NFR-09), and an unmaintained dependency isn't an option, neither directly nor through another crate. The libraries are MIT or Apache-2.0, what they pull in passes `cargo deny` without a new exception, and the font is OFL 1.1 with its license text in the image. They handle mixed-direction text, complex scripts and several fonts (tried on the PC); showing more scripts means adding fonts, and colour emoji also needs a change in `text.rs`. `cosmic-text`, chosen earlier that day, was dropped before it was committed: it needs `ttf-parser`, which is unmaintained (RUSTSEC-2026-0192). Trade-offs accepted by the owner: 42 new crates in a process that must not crash, and staying on parley 0.13.0 until Yocto's Rust reaches 1.96, which 0.14.0 needs. Chosen by the owner 2026-12-23 |
 | 36 | App list | Each app has one TOML file in `/etc/sheen/apps`, owned by root, with the name to show and the exact program to run. The file name is the app's ID. It is parsed as strictly as the service files, with the same library, and `make apps-check` validates it. The compositor reads the names, the launcher the programs | The launcher runs as root (decision 29), so it should interpret as little as possible. The files can't name a user: every app runs as the app user. Trade-off accepted by the owner: Flatpak apps come with `.desktop` files, so M8 needs an extra step to read those. Chosen by the owner 2026-12-23 over `.desktop` files for all apps |
 | 37 | Keeping the time | `make set-clock` sends the PC's time over SSH. `clock.sh` sets the clock and stores one line in `/var/lib/sheen/clock`, owned by root: the time, and what the RTC read then. The line is written to a new file and renamed, so a power loss never leaves half of one. Setting the clock deletes the old line first: if storing the new one fails, the clock is unset at the next boot instead of wrong. At boot the run-once root service `clock` adds what the RTC has counted since, sets the clock and stores the new pair. If the RTC reads less than the stored value, it lost power: the file is deleted and the clock stays unset | Linux can read the phone's RTC but not set it, so without this the clock starts in 1970 at every boot. A service of its own can't hold up the screen when it fails. Trade-offs accepted by the owner: a reset of the RTC goes unnoticed if it has already counted past the stored value by the next boot, which gives a wrong time, and the time must be set again after each `make install-b`, which replaces the root filesystem. Network time (M3) corrects the clock later. It relies on the RTC counting while the phone is off, which it does (2026-12-29, testing.md). It loses about 3.5 s a day, and the phone's time with it. For the VM test the kernel gets the driver of QEMU's clock chip (`RTC_DRV_PL031`), which the phone doesn't have. Chosen by the owner 2026-12-29 over doing it in `devices` and over waiting for M3 |
+| 38 | D-Bus daemon | One system bus: `dbus-daemon`, from oe-core's `dbus` recipe, as a supervised service with its own user. Only the supervisor starts services: the files with which `dbus-daemon` would start programs by itself aren't installed. Every user can connect, but the policy denies by default, in both directions: a user that isn't named can neither call a service nor receive its signals. Our policy files replace the ones that come with the packages, and `traditional-activation` (a setuid helper) is off. A session bus for apps is decided in M5 | The specs named dbus-broker before, but its launcher needs systemd 230 or newer and its recipe requires the `systemd` distro feature, which decision 21 rules out. Both use the same policy files, so changing later is cheap. A program started by the bus would have no cgroup of its own and could start before the firewall. ZeroMQ was considered and can't do this job: ModemManager and the Flatpak portals only offer D-Bus interfaces, and it has no central policy. Trade-off: older C code, slower than dbus-broker, which doesn't matter at a phone's message rates. Chosen by the owner 2026-12-29; the rules for starting and access are delegated decisions (tightened after the spec review) |
+| 39 | Network management | NetworkManager manages Wi-Fi and mobile data: addresses, routes, DNS, the choice between the two, and saved networks. `wpa_supplicant` is its Wi-Fi backend, ModemManager its modem backend, `mobile-broadband-provider-info` its APN list. Built without systemd, polkit, ppp and Bluetooth, with `auth-polkit=root-only`, so only root may use it until M5 decides about the settings app. It never manages `usb0`. The recipes come from meta-openembedded (`meta-oe`, `meta-python`, `meta-networking`), pinned in `kas/sargo.yml` | ModemManager connects the modem but doesn't set addresses or DNS, so something has to. NetworkManager has a D-Bus interface that the settings app can use. Its documentation calls the iwd backend experimental, and the phone's Wi-Fi driver has reported association failures of its own. `usb-gadget.sh` sets up `usb0`, and SSH over it is the way in when something breaks. Trade-off accepted by the owner: two more C daemons with network privileges. Chosen by the owner 2026-12-29 over iwd as backend and over iwd with a service of our own; the build options, layers and access rule are delegated decisions |
+| 40 | Network time | chrony with NTS (authenticated NTP), four public servers, of which three must agree within a second. One root service, `network-time`, runs `chronyd -Q`, which only measures; `chronyd` drops to its own user by itself. The service checks the result and passes it to `clock.sh`, which sets and stores the time as in decision 37. It looks for a default route every minute, measures within 5 minutes after one appears, waits longer after each failure (up to an hour; a new connection ends the wait), and then measures once a day. It refuses a time before the image's build date (a file made by the build) or more than 20 years after it. While the clock is unset, the certificate date check is skipped for that measurement (`nocerttimecheck`); otherwise never. *Unset* means what it means for the status bar: the clock reads a year before 2026. A clock so wrong that the certificates look invalid stays wrong until `make set-clock` | Network time is untrusted input that is stored and restored at every boot. Plain NTP can be forged by anyone on the same Wi-Fi, and the operator's time isn't authenticated. chrony can only limit how far one update moves the clock, not to which date, so the limits need a step of our own; that step then applies every rule. The clock drifts about 3.5 s a day, so once a day is enough. `make set-clock` and the stored time keep their own limit (not before 2026). Trade-offs: the servers see the phone's IP address, and while the clock is unset, someone with an expired certificate and its key could give a wrong time within the limits. chrony with NTS was chosen by the owner 2026-12-29; measuring only, the numbers and the schedule are delegated decisions |
+| 41 | Modem and Wi-Fi firmware | Packaged in `firmware-google-sargo` from the sources and commits pmaports pins (`TheMuppets/proprietary_vendor_google_sargo` and `flamingradian/firmware-google-sargo-modem`), fetched at build time with checksums, never committed. The partitions `modem_a` and `modem_b` aren't used. `rmtfs`, which serves the EFS data to the modem, always runs read-only (`-r`), and a step before it sets the four EFS partitions (`modemst1`, `modemst2`, `fsg`, `fsc`) read-only in the kernel; if that fails, no modem service starts (NFR-01). `make save-phone` copies the four to the PC, with checksums, before any M3 image runs | Every build has a known firmware version. The specs disagreed: this file said the firmware is read from the partitions, the roadmap said it is packaged. Trade-off accepted by the owner: more proprietary files in the image, so whether they may be redistributed must be settled before a public release (M9, NFR-09). The copy holds the phone's identity, so it stays private, and writing it back would need a procedure of its own, approved by the owner. Chosen by the owner 2026-12-29 |
+| 42 | Firewall | A fixed nftables ruleset, loaded before any network but USB starts. Incoming packets are dropped on every interface except loopback and, in developer images, `usb0`; replies and what address setup needs (DHCP, ICMPv6 neighbour discovery and router advertisements) are allowed. Nothing is forwarded. If the rules can't be loaded, Wi-Fi and mobile data don't start | Linux accepts packets for the USB address 172.16.42.1 on other interfaces too, so SSH in a developer image could be reached from the same Wi-Fi. Mobile data can give the phone a public IPv6 address. A service that listens by mistake must not be exposed (T15). Chosen by the owner 2026-12-29 over stricter settings without a firewall |
+| 43 | Signal for the status bar | A small Rust service, `sheen-telephony`, with its own user, is the only program of ours that uses ModemManager in M3. It turns the modem on and selects the SIM as the place for SMS, each time ModemManager starts, and passes the signal level and the registration state, nothing else, to the compositor over a local socket in its runtime directory (decision 32). The compositor may use no service on the bus | D-Bus policy can't tell which property is read, and ModemManager offers the signal, the IMEI, the phone's numbers and SMS texts through the same call. The compositor handles input from every app (T11), and a fault in a bus library there would close them all. ModemManager leaves a modem off until a client turns it on; NetworkManager would, but only starts after the passphrase. Trade-off accepted by the owner: one more process and a small protocol. Chosen by the owner 2026-12-29 over reading the bus in the compositor; turning the modem on there is a delegated decision |
+| 44 | Encrypted data partition | `userdata` becomes a LUKS2 (argon2id) partition with ext4, and moves from M6 to the start of M3. The compositor's shell asks for the passphrase with a small keyboard of its own and sends it over a local socket to a root service, `data`, which opens the partition with cryptsetup and mounts it at `/data` (`nosuid,nodev`). Everything else, including the modem and SSH, starts without it; services that need saved data start after `data`. In a RAM boot `userdata` is never opened and `/data` is empty and in RAM. `make setup-data`, run by the owner, erases and encrypts `userdata`, after a confirmation, on the installed system only. There is no recovery key: a forgotten passphrase means the data is lost | From M3 the phone stores Wi-Fi passwords, and anyone who holds it can boot their own code. The owner didn't want them unencrypted until M6. The prompt is in the shell so that no app can cover it, read it or get around it (decision 25), and it needs no initramfs. The old postmarketOS install in `userdata` is given up. Trade-offs: M3 grows, and `userdata` is the third partition SheenOS writes (NFR-01). Chosen by the owner 2026-12-29 over accepting the risk until M6, over a passphrase typed over SSH, and over moving all of M6. The owner also chose that the prompt can be closed (*The passphrase prompt*). The socket, `/data` and the RAM-boot rule are delegated decisions |
+| 45 | Known flaws in the C packages | `make build` has oe-core's `sbom-cve-check` write a report on the image, and a step of our own reads it and fails: on a flaw with a CVSS score of 7.0 or higher in a package that handles radio or network data (the kernel's network and Wi-Fi code included), on 9.0 or higher in any other, and on an unscored flaw in the first group. An exception list in the layer can name a flaw with a reason and a date. The rest is in the report, which the agent sums up for the owner before each phone install. `make keep-images` refuses images that failed. The flaw databases are the one source that isn't pinned: each build takes the newest, at most 7 days old. The layer pins, the kernel, the firmware and our own recipes' sources are refreshed at the start of every milestone, and earlier when the check fails | `cargo deny` sees only Rust crates, and pinned sources don't get fixes by themselves. oe-core's class only warns, and its pinned databases would age. An attack from the same Wi-Fi typically scores 8.8, so one limit of 9.0 would miss what M3 adds. Trade-offs accepted by the owner: an exception list to maintain, above all for the kernel, and that the same commit can pass today and fail later (package versions stay the same, NFR-05). Chosen by the owner 2026-12-29 over a report that doesn't fail; the limits and the exception for the databases are delegated decisions |
+| 46 | Service privileges | A fixed floor for every service, root ones included: `no_new_privs`; no capability except those its file lists in `capabilities`; no QRTR socket (`AF_QIPCRTR`, a small seccomp filter that also refuses every system-call table but arm64's) unless its file has `modem_socket = true`; no start without its cgroup. `write_paths` lists the folders a service may write to, enforced with Landlock; `make services-check` demands it for every service that reads radio or network data and runs as root. The limits pass on to child processes, so apps have the launcher's and an SSH session has `sshd`'s; neither of the two may have `modem_socket`. `capabilities = ["all"]` is accepted only for developer services. The kernel is built without io_uring, which would get around the filter. A udev rule gives all disk nodes to an account of their own, mode `0600`, so that only services with `dac_override` (`data`, `efs-guard`, `boot-good`, the developer's shell) and `rmtfs`, for its four partitions, can open them | The M3 daemons are C programs that parse radio data, and until now a service was either full root or an ordinary user. The kernel lets any program talk to the modem over QRTR, which gets around the D-Bus policy (T17). Until M6 the rootfs is writable, so without folder limits a hijacked root daemon could change service files and be full root at the next start. Trade-off accepted by the owner: the folder lists take trial and error on the phone and can break with an update. Chosen by the owner 2026-12-29: first the floor without folder limits, then with them, once the spec review had shown what is left without; the names of the settings, io_uring and the disk rule are delegated decisions |
 
 ## Components
 
@@ -63,7 +75,7 @@ flowchart TB
   subgraph Device["Pixel 3a (trust boundary: physical device)"]
     BL["Android bootloader (unlocked, not ours)"]
     K["Linux 7.3 sdm670-mainline"]
-    subgraph RootFS["Read-only rootfs (system_b)"]
+    subgraph RootFS["Rootfs (system_b), read-only from M6"]
       INIT["sheen-init (PID 1)"]
       SUP["sheen-supervisor"]
       subgraph Services["Supervised services (one cgroup each)"]
@@ -74,14 +86,20 @@ flowchart TB
         SSH["dropbear (dev)"]
         GOOD["boot-good (once per boot, M2)"]
         CLOCK["clock (once per boot, M2)"]
-        DBUS["dbus-broker (M3)"]
-        MM["ModemManager + qrtr/rmtfs/pd-mapper (M3)"]
+        DBUS["dbus-daemon (M3)"]
+        MM["ModemManager (M3)"]
+        QC["efs-guard, rmtfs, tqftpserv (M3)"]
+        TEL["sheen-telephony (M3)"]
+        UNLOCK["data (M3)"]
+        NM["NetworkManager + wpa_supplicant (M3)"]
+        FW["firewall (once per boot, M3)"]
+        TIME["network-time: chrony (M3)"]
         PW["PipeWire + WirePlumber (M4)"]
         COMP["sheen-compositor + shell (M2)"]
       end
       APPS["Core apps: dialer, messages, contacts, settings (M5)"]
     end
-    DATA[("userdata: LUKS2 (M6): home, Flatpaks")]
+    DATA[("userdata: LUKS2 (M3): saved networks; home (M5), Flatpaks (M8)")]
   end
   PC["Developer PC (dev images only)"]
   NET(["Cellular / Wi-Fi networks (untrusted)"])
@@ -89,14 +107,26 @@ flowchart TB
   BL --> K --> INIT --> SUP --> Services
   COMP -- "app ID, local socket" --> LAUNCH --> APPS
   APPS -- Wayland --> COMP
-  APPS -- D-Bus --> MM
+  MM -- D-Bus --> DBUS
+  NM -- D-Bus --> DBUS
+  TEL -- D-Bus --> DBUS
+  COMP -- "signal, local socket" --> TEL
+  COMP -- "passphrase, local socket" --> UNLOCK --> DATA
+  NM --> DATA
+  MM --- QC
   MM -- QRTR/QMI --> NET
+  NM -- Wi-Fi --> NET
+  TIME -- NTS --> NET
   PC -- "USB NCM 172.16.42.0/24, SSH key only" --> SSH
   APPS --> DATA
 ```
 
 | Component | Where | Responsibility |
 |-----------|-------|----------------|
+| `sheen-telephony` (M3) | `rust/sheen-telephony` | Turns the modem on, reads its signal and registration from ModemManager and passes them to the compositor (decision 43) |
+| `sheen-data` (M3) | `rust/sheen-data` | The `data` service, which opens and mounts the encrypted data partition with the passphrase from the shell, and the phone's side of `make setup-data` (decision 44) |
+| Third-party daemons (M3) | recipes from the pinned layers, or in `meta-sheenos/` | `dbus-daemon`, ModemManager, NetworkManager, wpa_supplicant, chrony, rmtfs, tqftpserv: *Networking, modem and data* |
+| `firewall`, `network-time` (M3) | `services/base`, `meta-sheenos/` | The fixed nftables rules (decision 42); measures, checks and sets the time (decision 40) |
 | `sheen-init` | `rust/sheen-init` | PID 1: early mounts, start and restart the supervisor, reap orphans, reboot and power-off. No parsing and no config, because a crash here panics the kernel |
 | `sheen-service-spec` | `rust/sheen-service-spec` | Library: typed, validated TOML definitions of services and apps, and dependency ordering |
 | `sheen-process` | `rust/sheen-process` | Library: cgroups and output of child processes, for the supervisor and the launcher |
@@ -117,6 +147,10 @@ user = "root"                 # account to run as
 after = ["usb-gadget"]        # start once these are ready
 restart = "always"            # never | on-failure | always
 runtime_dir_group = "app"     # optional: make /run/services/<service> and let this group in
+# From M3 (decision 46):
+capabilities = ["net_admin"]  # optional: the only root privileges the service keeps
+modem_socket = true           # optional: may open QRTR sockets
+write_paths = ["/run/example"] # optional: the only folders the service may write to
 ```
 The file name is the service name. Unknown keys are rejected. Limits: name ≤ 32 chars, ≤ 64 exec args,
 args ≤ 4 KiB, files ≤ 64 KiB. An `always` dependency counts as ready while it is running. A
@@ -187,7 +221,95 @@ The process ID matches the one the launcher reported if the app itself connected
 All apps share one user, so they could interfere with each other anyway (decision 29). No security decision may
 depend on which app it is: every client gets the same protocols, and none of them is privileged (T11).
 
-## Boot chain (milestone 1)
+## Networking, modem and data (M3)
+
+This is the design for M3. It isn't built yet; the roadmap shows what is.
+
+**Start order.** By service file name:
+
+| Service | Kind | After | User |
+|---------|------|-------|------|
+| `bus-dir` | once | | root: makes `/run/dbus` for the bus user |
+| `dbus` | always | `bus-dir` | its own |
+| `bus-ready` | once | `dbus` | its own; waits, with a time limit, until the bus answers |
+| `efs-guard` | once | `devices` | root: sets the EFS partitions read-only in the kernel |
+| `tqftpserv` | always | `efs-guard` | its own, modem socket |
+| `rmtfs` | always | `efs-guard`, `tqftpserv` | its own if that works, modem socket |
+| `modemmanager` | always | `rmtfs`, `bus-ready` | its own if that works, modem socket, few capabilities |
+| `telephony` | always | `bus-ready` | its own |
+| `firewall` | once | `devices` | root |
+| `data` | once | `devices` | root |
+| `wpa-supplicant`, `networkmanager` | always | `firewall`, `bus-ready`, `data` | their own if that works, few capabilities |
+| `network-time` | always | `networkmanager`, `clock` | root; chrony drops to its own user |
+
+`after` is checked only before a service's first start under a supervisor. A run-once service that fails holds back everything after it, which is
+how the firewall rule of decision 42 is enforced. A restart doesn't wait again, and a service that stops doesn't stop the ones after it. **When
+the bus restarts,** its clients must therefore connect again or end, so that the supervisor starts them again. After a supervisor crash
+every service starts again, so each run-once service must be safe to run twice; the firewall replaces its rules in one step. `clock` ends with success also when the clock stays unset, with
+the reason in the log, or `network-time` could never repair it.
+
+So before the passphrase is entered the home screen, SSH, the modem and its signal work, but Wi-Fi and mobile data don't: both keep their
+settings in `/data`. `boot-good` doesn't wait for `data`, the modem or a network.
+
+**The modem** is a processor of its own that talks to Linux over QRTR, a local message protocol. Its driver doesn't start it by itself.
+`rmtfs -r -P -s` does that (`-s`) and serves it the EFS data, which is its identity, calibration and settings, from the partitions (`-P`), without ever writing
+them (`-r`). What the modem writes stays in the memory of `rmtfs` and is lost when `rmtfs` ends. A killed `rmtfs` leaves the modem
+running, and a new one would then serve it old data. So a start step of the service stops the modem first, every time, and waits until the kernel reports it `offline`. `tqftpserv` serves
+firmware files, among them the one for Wi-Fi. The other two programs that such a phone needs, the QRTR name server and `pd-mapper`, are in our kernel
+already, so SheenOS doesn't ship them (decision 7 names them). The first M3 session on the phone has to confirm all this.
+Mobile data is turned off by ending its connection, never with `nmcli radio wwan off`, which would turn the whole modem off.
+
+**The signal.** `sheen-telephony` sends the compositor one line per change: `none`, or a level from 0 to 4. The socket works as for the launcher: the
+compositor's group, and a check of the peer's user. A closed connection means `none`, and the compositor connects again. The status bar shows five
+levels and a separate sign for `none`, left of the battery, at most 10 s after a change.
+
+**The passphrase prompt.** It appears by itself at the start, before an app can be opened. *Later* closes it, and *Unlock* in the status bar brings it back; it
+never opens in another way. No app window is drawn above it, and apps get no input while it is open. The home swipe does nothing there. The power key turns the screen off and clears what was typed. An app can still draw a
+copy inside its own window (T19).
+
+**The passphrase** has 12 to 128 printable ASCII characters. One rule in one place, used by the shell's keyboard, the service and the setup; a host test proves that every
+allowed character has a key. It is never an argument, never in a file, never logged, and is wiped from memory after use.
+
+**The `data` service** takes the passphrase on its local socket (the compositor's group, and a check of the peer's user), one attempt at a time. It answers each
+attempt with `open`, `wrong` or `failed`. Its state is in a file that only root can write, `/run/sheen/data`, so a restarted shell knows it too:
+
+| State | Meaning | The service | The shell |
+|-------|---------|-------------|-----------|
+| `locked` | waits for a passphrase | keeps running | prompt |
+| `open` | `/data` is mounted | ends with success; also at once if it finds the right mount already there, after a crash | no prompt |
+| `ram` | RAM boot: `/data` is empty and in RAM | ends with success | no prompt |
+| `not-set-up` | `userdata` has no LUKS header | keeps running, looks again every few seconds | says so |
+| `failed` | the partition opens but can't be mounted, or its header is damaged | keeps running; names the cause in the log | says so |
+
+At shutdown, once all processes are gone, `sheen-init` unmounts the fixed path `/data` before it remounts `/` read-only; if it isn't mounted, that is no error.
+
+**`make setup-data`** erases and encrypts `userdata`. It talks only to the installed system, with the host key checked, and refuses a RAM boot, any other partition and an
+open `/data`. The passphrase is typed twice on the PC without echo and goes straight to the program on the phone that uses it. argon2id uses at least 512 MiB
+and takes about 2 s on the phone. There is no recovery key and no copy of the header; M5 decides about both, before messages are stored.
+
+**`make verify-phone`** (T2) boots the kept images that are installed, from RAM, and compares:
+- the partition tables with the saved ones, where only slot flags and checksums may differ, and slot B must be the active one;
+- `boot_b` with the kept image, and `boot_a` with its saved copy;
+- `system_b`, mounted read-only without journal recovery, with the kept rootfs, in both directions: path, type, owner, mode, link target, attributes and content.
+
+A short fixed list names what may differ, such as the SSH host key and the stored time. Anything else means: don't type the passphrase. Then, by kind:
+- a partition table that differs: write nothing, don't reboot, ask the agent;
+- `boot_a`: ask the agent;
+- `boot_b` or `system_b`, or an active slot other than B: reinstall slot B (`make install-b`, `make flash-b`).
+
+**What is kept, and where.** A new item needs a line here. Until M6 the rootfs is writable, unencrypted and replaced by `make install-b`.
+
+| State | Place | Must be there before the passphrase | Survives `make install-b` |
+|-------|-------|------------------------------|---------------------------|
+| Saved networks, and NetworkManager's own state (leases, seen access points, its key) | `/data/system`, root only | No | Yes |
+| Runtime files (`resolv.conf`, sockets, wpa_supplicant) | `/run` | Yes | No |
+| Stored time (decision 37) | `/var/lib/sheen/clock` on the rootfs; not secret, checked when read | Yes | No |
+| SSH host key, developer images (decision 22) | rootfs | Yes | No |
+| SMS | on the SIM until M5, because the modem's own memory is lost at a reboot; not encrypted, and a full SIM takes no more | No | Yes |
+
+User IDs aren't fixed yet, so only root's files go to `/data` until M5 decides about that.
+
+## Boot chain (M1 and M2 services; M3 above)
 
 ```
 Android bootloader (unlocked)
@@ -214,8 +336,8 @@ carries an empty cpio archive.
 |-----------|---------|-----------|
 | `boot_a`, `system_a` | Stock Android 12 that no longer boots; unused, and not a fallback (decision 24) | SheenOS slot A (M9) |
 | `boot_b`, `system_b` | SheenOS dev image (ext4 rootfs) | SheenOS slot B |
-| `userdata` | An old postmarketOS install, unused; SheenOS doesn't write here | LUKS2 data partition (M6), which erases it |
-| `vbmeta_*`, `modem_*`, `persist`, EFS, bootloader | never written | never written (NFR-01). The modem firmware is read from them (M3) |
+| `userdata` | An old postmarketOS install, unused | Encrypted data partition from M3, once the owner runs `make setup-data`, which erases it (decision 44) |
+| `vbmeta_*`, `modem_*`, `persist`, EFS, bootloader | never written | never written (NFR-01). `rmtfs` reads the EFS partitions, read-only (M3); the modem firmware comes from a package (decision 41) |
 
 `system_a`/`system_b` are the retrofit dynamic-partition "super" halves (`mmcblk0p68/69`). The bootloader's
 fastboot refuses to write them (verified 2026-12-21), so `system_b` is written raw from a RAM-booted
@@ -238,7 +360,9 @@ of this section wrongly said that postmarketOS was on `boot_a`.
 - **Time:** the PC's time goes to the clock and to `/var/lib/sheen/clock`; at boot, that file and the RTC give the time
   (decision 37). The time zone is `DEFAULT_TIMEZONE` in `sheenos.conf`, by default `Asia/Kolkata`; a name that isn't a zone
   fails the build (`tzdata.bbappend`). The data comes from oe-core's package `tzdata-core`, to which the same file adds the chosen zone.
-- **Telephony (M3+):** apps talk D-Bus to ModemManager, which talks QMI over QRTR to the modem DSP.
+- **Network time (M3):** chrony measures; the `network-time` service checks the result, sets the clock and stores it for the next boot (decision 40).
+- **Telephony (M3+):** `sheen-telephony` reads ModemManager over D-Bus, which talks QMI over QRTR to the modem DSP. How the apps
+  of M5 reach it is open (security.md *Pending decisions*).
   SMS and network data are untrusted input (see [security.md](security.md)).
 
 ## Development and delivery
@@ -249,7 +373,10 @@ make ci       ──► the same, inside the podman image ci/Containerfile   ◄
 make build    ──► kas-container (podman) ──► build/tmp/deploy/images/sargo/{boot.img, rootfs.ext4}
 make boot-ram ──► fastboot boot (whole OS in RAM) ──► make install-b (system_b over SSH)
 make flash-b  ──► fastboot flash boot_b, set_active b
-(make keep-images and make save-phone come before the first write: testing.md, *M2 phone session*)
+make setup-data ─► erases and encrypts userdata, run by the owner (decision 44)
+make verify-phone ► compares the phone with the kept images, from a RAM boot (T2)
+(make keep-images and make save-phone come before the first write. For M3, make save-phone runs from the M2 known-good image,
+before any M3 image is booted, also from RAM: testing.md, *M3*)
 make set-clock ─► the PC's time to the phone over SSH (decision 37)
 ```
 
@@ -264,6 +391,14 @@ make set-clock ─► the PC's time to the phone over SSH (decision 37)
 
 ## Open items and risks
 
+- **What a hijacked modem or Wi-Fi processor can reach (M3).** Firmware is pinned, but nobody has checked yet whether the kernel and the device tree keep these
+  processors out of main memory on sargo. M3 finds out, and the owner decides about the rest (T12).
+- **State on a read-only rootfs (M6).** The stored time and the SSH host key are on the rootfs, are needed before the passphrase, and M9 switches
+  slots. M6 decides where they go.
+- **The kernel always mounts `system_b` (M9).** The root partition is fixed in the kernel (decision 19) and `boot-good` accepts only `system_b`, so
+  slot A can't run an update yet.
+- **A good boot says nothing about calls (M9).** `boot-good` doesn't look at ModemManager, so automatic fallback would keep an update that breaks
+  the phone function. Never require a SIM or a network for it.
 - **Kernel compiler.** pmaports builds 7.3.7 with clang; Yocto uses GCC. The options that need clang, Rust or
   pahole drop out of the config, most notably the kernel's control-flow integrity (`CONFIG_CFI`). 6.11.3 never
   had it, so nothing is lost against M1. `sheen.cfg` also keeps `DRM_MSM` and the display clocks
@@ -282,7 +417,7 @@ make set-clock ─► the PC's time to the phone over SSH (decision 37)
 - **`poweroff` on USB power.** With the cable plugged in, the phone shuts down cleanly but is running SheenOS
   again about 15 s later. Probable cause, not proven: USB power wakes it. `androidboot.bootreason` is `reboot`
   either way, so it can't tell the cases apart. Accepted for M1 by the owner (2026-12-22); M7 fixes it.
-- **Slot B is never marked successful.** Confirmed as a problem on 2026-12-22: after `make flash-b`, a reboot and a
+- **Slot B was never marked successful (fixed by decision 30).** Confirmed as a problem on 2026-12-22: after `make flash-b`, a reboot and a
   power-off, the next power-on stopped in fastboot with `slot-retry-count:b 0`, `slot-unbootable:b yes` and
   `slot-successful:b no`. So about three boots, on any kernel. `fastboot set_active b` resets the counter.
   Decision 30 fixes it: on 2026-12-22 the phone rebooted five times in a row without the count going down. `make flash-b` runs `set_active b`, which clears
@@ -300,4 +435,6 @@ make set-clock ─► the PC's time to the phone over SSH (decision 37)
   checked ran longer than about 9.5 minutes. If touch stops working, look for `rmi4` and `i2c` in `dmesg`, and consider the same reload
   (`reload-rmi-touch` in pmaports). Look again when the phone runs for hours or suspends (M7).
 - **License** not chosen yet. Recipes say `CLOSED` and crates are `publish = false` (NFR-09).
-- **Firmware** (`firmware-google-sargo`, sources pinned in pmaports) is packaged at M3, except the GPU files (M2, decision 26).
+- **Firmware** (`firmware-google-sargo`, sources pinned in pmaports) is packaged at M3 (decision 41), except the GPU files (M2, decision 26).
+- **Wi-Fi association failures.** A report from March 2025 on the ath10k mailing list has the Pixel 3a refused by an access
+  point with code 18 (pmaports #3134). Not checked on our kernel yet; if the phone doesn't join a network, start there.

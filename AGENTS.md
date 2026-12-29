@@ -23,8 +23,8 @@ can't learn quickly from the code.
 ## Status
 
 M1 (boot to own init + USB SSH): done 2026-12-22, including its follow-ups (kernel 7.3.7, supervisor lock, marking slot B as
-booted). M2 (display, compositor, touch): done 2026-12-29 on rootfs `20261229110922`, which is also the known-good set. Next: M3
-(D-Bus, modem, Wi-Fi), whose open decisions are in roadmap.md. The smithay update waits for its next release.
+booted). M2 (display, compositor, touch): done 2026-12-29 on rootfs `20261229110922`, which is also the known-good set. M3 (encrypted data
+partition, then D-Bus, modem and Wi-Fi) is in progress on branch `m3-dbus-modem-wifi`; its tasks are in roadmap.md, in order. The smithay update waits for its next release.
 
 Install flow (decision 23): `make vm-test`, `make keep-images`, `make boot-ram`, `make save-phone`, `make install-b`, then `make flash-b`,
 all from the kept images (`DEPLOY=...`). The steps are in testing.md, *M2 phone session*.
@@ -37,10 +37,12 @@ all from the kept images (`DEPLOY=...`). The steps are in testing.md, *M2 phone 
 
 ## Phone safety (hard rules)
 
-- SheenOS goes only to `boot_b` and `system_b`. Slot A holds stock Android that no longer boots: it is not a
+- SheenOS goes only to `boot_b` and `system_b`, and from M3 its encrypted data to `userdata` (decision 44). Only
+  `make setup-data` erases `userdata`, and only the owner runs it. Slot A holds stock Android that no longer boots: it is not a
   fallback. Recovery is fastboot, a RAM boot and reinstalling slot B (NFR-01).
 - Never write the bootloader, `vbmeta_*`, `persist`, `modem_*` or EFS partitions, and never `fastboot oem lock`.
-  Losing EFS or modem data can permanently break calls.
+  Losing EFS or modem data can permanently break calls. `rmtfs` always runs with `-r`, and no image with a modem service goes on the
+  phone before `make save-phone` has copied the EFS partitions (decision 41). Those copies identify the phone: never commit or share them.
 - The partition table is off limits too, except the slot flags, which change in exactly two ways: the `boot-good` service
   marks `boot_b` (decision 30), and the bootloader's own `fastboot set_active b` in `make flash-b`, run by the owner.
   Never run `qbootctl` by hand, and never link more than `boot_a` and `boot_b` for it.

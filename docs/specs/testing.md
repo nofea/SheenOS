@@ -2,17 +2,20 @@
 
 Status: Approved 2026-12-07. Related: [requirements.md](requirements.md) · [roadmap.md](roadmap.md)
 
+Codes used in the specs: *FR* and *NFR* are requirements ([requirements.md](requirements.md)), *decision N* is a row in [architecture.md](architecture.md#key-decisions), *T* is a threat ([security.md](security.md#threat-model)), *M* is a milestone ([roadmap.md](roadmap.md)).
+A *developer image* has SSH over USB and test tools; a *release image* has neither.
+
 ## Test layers
 
 | Layer | What | Where it runs | Command |
 |-------|------|---------------|---------|
 | 1. Unit tests | Pure logic: service-file parsing and limits, dependency ordering, when the runner starts a service (FR-03), restart policy and back-off (FR-04, `fr04_*`), killing what a previous supervisor left in a cgroup (FR-02, `fr02_*`, on fake cgroup files), the single-instance lock (FR-02, `fr02_*`), the exit status of `--check` (FR-07, `fr07_*`), app files, requests to the launcher and what it starts (T13, `t13_*`, on fake cgroup files), when a boot counts as good (NFR-01, `scripts/mark-boot-good-test.sh`), the copies made before an install and the comparison of partition tables (NFR-01, T14, `scripts/phone-copies-test.sh`), which kernel messages go to the log (NFR-07, `nfr07_*`), setting and restoring the clock (FR-22, `scripts/clock-test.sh`), waiting for the devices without letting a stuck one block the screen (FR-03, `scripts/settle-devices-test.sh`), touches, the swipe home, buttons, the volume level, the status bar, the app grid and their texts (FR-21, FR-22, with a real Wayland client and the shipped font), user lookup, a service's environment and its runtime directory (FR-05, `fr05_*`, which spawns `env` as the test's own user), log rotation, path builders. Written test-first for new logic | Host, CI | `make test` |
 | 2. Static checks | rustfmt, taplo, clippy `-D warnings` plus `undocumented_unsafe_blocks` (NFR-04, workspace `[lints]`), shellcheck, actionlint | Host, CI | `make fmt-check lint script-check` |
-| 3. Config validation | Every shipped service file parses, and the set can be ordered; every shipped app file parses | Host, CI | `make services-check apps-check` |
+| 3. Config validation | Every shipped service file parses, and the set can be ordered; every shipped app file parses; the `rmtfs` service has `-r` (FR-38, M3) | Host, CI | `make services-check apps-check` |
 | 4. Supply chain | RustSec advisories, licenses, sources (`cargo deny`, for the platforms we build for, decision 34); secrets in history (`gitleaks`) | Host, CI | `make security` |
 | 4b. Source pins | Every kas repo with a `url:` has a full 40-hex `commit:`, and nothing under `kas/` or `meta-sheenos/` uses `AUTOREV` (NFR-05) | Host, CI | `make pins-check` (first runs `scripts/check-pins-test.sh`, which proves that it rejects bad input) |
-| 5. Image build | bitbake parse, then the full image with checksummed sources | Host (kas-container) | `make parse`, `make build` |
-| 5b. VM | The built image, in QEMU (decision 31): the M1 checks that don't need phone hardware, listed under [VM test](#vm-test). A pass never ticks an on-device check | Host, after `make build` | `make vm-test` |
+| 5. Image build | bitbake parse, then the full image with checksummed sources; from M3 the check of the C packages for known flaws (NFR-06, decision 45) | Host (kas-container) | `make parse`, `make build` |
+| 5b. VM | The built image, in QEMU (decision 31): the checks that don't need phone hardware, listed under [VM test](#vm-test). A pass never ticks an on-device check | Host, after `make build` | `make vm-test` |
 | 6. On device | The milestone checklists below | Phone over USB | manual, scripted where practical |
 
 `make check` runs layers 1–4 and is what CI runs. `make ci` runs it inside the podman CI image
@@ -23,7 +26,7 @@ Status: Approved 2026-12-07. Related: [requirements.md](requirements.md) · [roa
 - Code that can be split from I/O gets unit tests on the host. Code that only makes sense on the
   device (mounts, reboot, cgroups) is kept thin and covered by the device checklist.
 - A bug found on the device gets a host test first, if its logic can run on the host.
-- Tests never need root, network or the phone.
+- The tests of layers 1 to 4 never need root, network or the phone.
 - Each checklist item names the requirement it verifies.
 
 ### VM test
@@ -42,7 +45,12 @@ test app (`vm-app`). In the first, `boot-good` doesn't watch the compositor, whi
 case where `boot-good` marks the slot with the compositor running**; M1 check 18 on the phone is the first test of that. A missing
 touchscreen isn't covered either, but by M2 check 18.
 
-It can't run checks 1–3, 14 and 19: they need the screen, USB, the bootloader or fastboot. It doesn't test `boot.img`, the
+**Added in M3** (roadmap.md): the data partition on a disk image (set up, unlock, wrong passphrase, refusal of other partitions), no journal recovery on `/data` after a reboot and a power-off, the bus policy as
+several users, the privileges, the folder limits and the QRTR filter, each daemon's user, rights and cgroup, a restart of the bus, the firewall on a second network interface that isn't `usb0`, with a listener and with
+broken rules, refused network times, and a boot without modem or Wi-Fi hardware. The VM has no display, so a small dev-only program sends the passphrase. The guard for the EFS partitions is tried on throwaway partitions. The second network is closed off, so no test needs the internet.
+Only the phone can show the prompt, the radio, SMS, Wi-Fi, mobile data and real time servers.
+
+It can't run M1 checks 1–3, 14 and 19: they need the screen, USB, the bootloader or fastboot. It doesn't test `boot.img`, the
 device tree or the phone's own `usb-gadget.sh` either. When a check fails, it also prints the end of each VM's kernel
 console.
 
@@ -160,7 +168,7 @@ requirement (decision 24). The same day's run had already done exactly that, so 
 
 **If it doesn't come up:** photograph the on-screen kernel output, then use `make boot-ram` for a shell
 to inspect `system_b`. Also check the risks in architecture.md (bootloader and AVB, cmdline, no pstore).
-Only `boot_b`, `system_b` and slot flags are ever written, so [Recovery](#recovery) can put back a working build.
+Only `boot_b`, `system_b`, slot flags and, from M3, `userdata` are ever written, so [Recovery](#recovery) can put back a working build.
 
 ### M2
 
@@ -373,7 +381,66 @@ else (decision 32). `PROGRAM` is `sheen-test-app` or any other. Works on the pho
 ssh root@172.16.42.1 "su -s /bin/sh app -c 'WAYLAND_DISPLAY=/run/services/compositor/wayland-0 PROGRAM'"
 ```
 
-### M3–M9
+### M3
+
+**Needed:** an active SIM without a PIN, a second phone, a WPA2 network whose devices can reach each other (many guest networks separate them; use a password that isn't used
+elsewhere), a second device on it that isn't the PC with the cable, and a WPA3 network if there is one.
+
+**Secrets.** The owner types phone numbers, passwords and the passphrase. They, the IMEI and SMS texts never go into this file, a log, a chat or a command line, because arguments show up in
+`ps` and in the shell's history: use `nmcli --ask`, write an SMS outside any recorded session, print only the state and registration lines of `mmcli`, and search for a secret by reading it without
+echo and passing it on standard input.
+
+#### M3 phone session
+
+This list is complete; the *M2 phone session* explains the steps and has the shell functions. Exact commands are added when each part is built.
+
+**EFS rule, in every part:** if `make check-efs` finds a difference, stop. Turn the phone off, install nothing, boot no M3 image again, only `$KNOWN`, and tell the agent.
+
+- **Part 0, on the PC.** `SHEEN_DEV_AUTHORIZED_KEYS` as in M1 step 1; `make build` with a passed check for known flaws, `make vm-test`, `make keep-images`. The agent sums up the report.
+  Set `KNOWN` to the folder of `20261229110922` and `GOOD` to the new one.
+- **Part 1, save.** `make boot-ram DEPLOY="$KNOWN"` (it has no modem service), then `make save-phone`. Its folder is `OLD`, the way back. The first such folder with
+  EFS copies is also `EFS`, the only reference, and is never replaced. Turn the phone off. **Without it, part 2 doesn't start.**
+- **Part 2, RAM boot of `$GOOD`; writes nothing.** Networks are forgotten when it ends.
+  1. M1 checks 4 and 17; M2 checks 1, 2, 4 to 9, 11, 14 and 16.
+  2. M3 checks 5 to 9 (in 8 without its reboot) and 11 to 16, then 19 in the same boot, because the log is in RAM.
+  3. A boot of its own without the SIM: check 18. SIM back in.
+  4. `make check-efs`, then turn the phone off.
+- **Part 3, install.** RAM boot of `$GOOD`, `make install-b DEPLOY="$GOOD"`, off, fastboot, `make flash-b DEPLOY="$GOOD"`, `ssh-keygen -R 172.16.42.1`. On the first boot, before any other: M1 checks 4, 18 and 7; the shell says that the
+  data isn't set up; the time is `--:--`. Then check 1, when the owner decides that `userdata` may go.
+- **Part 4, installed,** in this order: checks 2, 3, 7, 8, 9, 11, 4, 12, 14, 15, 19 (before the next reboot), 10, 17 (starts inside 10) and 20. Then M1 checks 5, 10, 15 and 13; for 13,
+  write a file to `/data` first, and search `dmesg` after the passphrase. Then M2 checks 1, 2, 4 to 11, 14 and 16. M2 check 10 with Wi-Fi and mobile data off.
+- **Part 5, last.** Checks 21 and 22, M1 check 19, `make check-efs`. Then `touch "$GOOD/PASSED"`.
+
+**The way back** is that of M2, with `$KNOWN` in place of `$GOOD` for the RAM boot. It leaves `userdata` alone. M2 checks 13, 17 and 18 aren't repeated, because M3 doesn't change what they test.
+
+#### M3 checks
+
+| # | Check | Expected | Verifies |
+|---|-------|----------|----------|
+| 1 | `make setup-data`: abort it once; try a short passphrase; then do it | The abort and the short one change nothing. It names the partition and its size, asks for a typed confirmation and twice for the passphrase. The prompt then appears without a restart | FR-51 |
+| 2 | Restart the phone | The prompt appears by itself. *Later* closes it, an app opens, *Unlock* brings the prompt back over the app. Home screen, SSH and signal work, Wi-Fi and mobile data are off. A wrong passphrase gives a message; the right one opens `/data` without a restart | FR-51, T19 |
+| 3 | Search for the passphrase in the log, `/run`, `/var` and, during an unlock, in all process arguments; read the header of `userdata` | Not found; LUKS2, argon2id, at least 512 MiB | FR-51, T1, T19 |
+| 4 | Kill the compositor, then the supervisor, each before and after the unlock | Locked: the prompt returns. Open: no prompt, `/data` stays, Wi-Fi and the modem are back within 2 minutes | FR-02, FR-51 |
+| 5 | State of the modem and Wi-Fi processors, and the log | Both are running, the Wi-Fi interface exists, no firmware error | decision 41 |
+| 6 | Arguments of `rmtfs`; the read-only flag of the four partitions; kill `rmtfs`; `make check-efs` | `-r -P -s`; all four are read-only; the kernel log shows that the modem stopped and started, and it registers again; no difference | FR-38, T18 |
+| 7 | State and registration in `mmcli -m any` | Registered on the home network, on the installed system also before the passphrase | FR-30 |
+| 8 | SMS to and from the second phone, with text that isn't only ASCII. Installed: receive one before the passphrase, then reboot | Both arrive unchanged; the received one is stored on the SIM and is still there | FR-30 |
+| 9 | Join the WPA2 network with `nmcli`; before that, once with a wrong password | An error for the wrong one, an address with the right one. On the phone, the name and the password are found only in `/data` and `/run`, readable by root only | FR-35 |
+| 10 | Reboot, passphrase. Then turn the phone off, RAM boot of `$GOOD`, `make install-b DEPLOY="$GOOD"`, reboot, new host key, start of check 17, passphrase | It joins the network by itself both times | FR-35, FR-51 |
+| 11 | Set up the mobile connection; Wi-Fi off, then `curl`. Installed: reboot, passphrase, `curl` again. Read the saved connection | Works over the mobile interface, the second time without a command. The connection is limited to the home network | FR-31 |
+| 12 | Both connected; turn off the access point; turn it on again | Traffic uses Wi-Fi, moves to mobile data within 60 s, and back within 60 s | FR-31 |
+| 13 | Join a WPA3 network | Works, or is recorded as an open item | FR-35 |
+| 14 | From the second device: first show that it reaches the phone (its hardware address is in the neighbour table). Start a listener on all addresses of the phone. Scan TCP and UDP over IPv4 and IPv6, ping, and try SSH to 172.16.42.1 with a route through the phone's Wi-Fi address | Nothing answers, and the drop counter rises each time. SSH over USB works. The loaded rules cover the mobile interface too. A scan from outside is optional, because operators filter too | FR-36, T15 |
+| 15 | As root, as a control, then as `app` and `compositor`: read the modem, send an SMS, ask NetworkManager and wpa_supplicant, listen for their signals while the signal level changes. As `sheen-telephony`: send an SMS. Read `Seccomp`, `NoNewPrivs` and `CapEff` in `/proc/<pid>/status` of every service and a running app | Works as root; everything else is refused with an access error, and nothing is heard. Every process has a filter and only its listed capabilities (the QRTR refusal itself is tested in the VM) | T17 |
+| 16 | The signal in the status bar; go somewhere with less signal; kill ModemManager until the supervisor waits longer than 10 s | Shows and changes; the sign for no signal within 10 s, and the level again later | FR-22 |
+| 17 | After the install of check 10, look at the time before the passphrase, then enter it, which connects. Then disconnect, set the clock one hour wrong, and connect. Reboot and don't enter the passphrase | `--:--`, then right within 5 minutes; right again within 5 minutes; still right after the reboot | FR-37, T16 |
+| 18 | Without the SIM | Home screen and SSH work, the bar shows no signal, the log says that the SIM is missing | FR-22, NFR-07 |
+| 19 | Search the log, both files, for the test number, the SMS text, the IMEI, and the name and password of the Wi-Fi network | Not found | NFR-07 |
+| 20 | Hide the modem's firmware as M2 check 17 does for the GPU, reboot, put it back | The phone boots, SSH works, the log names the file | NFR-07 |
+| 21 | As M2 check 12, but stop when the home screen or the prompt on it appears | At most 30 s | NFR-02 |
+| 22 | `make verify-phone`; then add a file and change one, and again; put both back, and again | No difference; names both; no difference | FR-53, T2 |
+
+### M4–M9
 
 Each milestone adds its checklist here before it starts, built from the acceptance criteria in
 requirements.md.
