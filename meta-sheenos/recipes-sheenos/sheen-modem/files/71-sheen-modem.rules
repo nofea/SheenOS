@@ -1,0 +1,6 @@
+# rmtfs alone can read the four partitions with the modem's data, and nobody can write them
+# (decision 46, T18). It finds them by these links. It also needs the memory that it shares
+# with the modem, and the switch that starts the modem.
+SUBSYSTEM=="block", ENV{PARTNAME}=="modemst1|modemst2|fsg|fsc", OWNER="rmtfs", GROUP="rmtfs", MODE="0400", SYMLINK+="disk/by-partlabel/$env{PARTNAME}"
+SUBSYSTEM=="rmtfs", KERNEL=="qcom_rmtfs_mem*", OWNER="rmtfs", GROUP="rmtfs", MODE="0600"
+SUBSYSTEM=="remoteproc", DRIVERS=="qcom-q6v5-mss", RUN+="/bin/chown rmtfs /sys%p/state"

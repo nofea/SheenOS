@@ -4,10 +4,13 @@
 # network card the name and address that udhcpd and dropbear expect of usb0.
 set -eu
 
-# Runs again after a supervisor restart, when the card has its new name already.
-if [ -e /sys/class/net/eth0 ]; then
-    ip link set eth0 name usb0
-fi
+# The VMs that test the firewall have a second card. This is QEMU's address for the first.
+# After a supervisor restart it has its new name already.
+for card in /sys/class/net/eth*; do
+    if [ "$(cat "$card/address" 2>/dev/null)" = 52:54:00:12:34:56 ]; then
+        ip link set "$(basename "$card")" name usb0
+    fi
+done
 
 ip address add 172.16.42.1/24 dev usb0 2>/dev/null || true
 ip link set usb0 up

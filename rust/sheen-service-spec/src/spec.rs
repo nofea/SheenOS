@@ -18,6 +18,11 @@ const MAX_ARG_LEN: usize = 4096;
 /// Most dependencies a service may list in `after`.
 const MAX_AFTER: usize = 32;
 
+/// The service that serves the modem its EFS data, which can't be made again (T18), and
+/// the option with which it never writes to it.
+const MODEM_DATA_SERVICE: &str = "rmtfs";
+const READ_ONLY: &str = "-r";
+
 /// A validated service name: 1 to 32 characters of `a-z`, `0-9` and `-`,
 /// starting with a letter.
 ///
@@ -286,6 +291,12 @@ pub fn parse_service(name: &str, text: &str) -> Result<ServiceSpec, SpecError> {
         .map(|dep| ServiceName::new(dep))
         .collect::<Result<Vec<_>, _>>()?;
 
+    if name.as_str() == MODEM_DATA_SERVICE && !raw.exec.iter().any(|argument| argument == READ_ONLY) {
+        return Err(SpecError::InvalidExec(format!(
+            "{MODEM_DATA_SERVICE} must run with {READ_ONLY}, or the modem could damage its data"
+        )));
+    }
+
     let privileges = Privileges::new(
         name.as_str(),
         &raw.user,
@@ -409,6 +420,20 @@ mod tests {
         let text = "exec = []\nuser = \"root\"\nrestart = \"never\"";
 
         assert!(matches!(parse_service("x", text), Err(SpecError::InvalidExec(_))));
+    }
+
+    /// Damaged EFS data ends calls for good, so this must not depend on anyone's care.
+    #[test]
+    fn t18_rmtfs_must_run_read_only() {
+        let service = |name: &str, options: &str| {
+            let text = format!("exec = [\"/usr/bin/rmtfs\", {options}]\nuser = \"rmtfs\"\nrestart = \"always\"");
+            parse_service(name, &text)
+        };
+        assert!(service("rmtfs", "\"-r\", \"-P\", \"-s\"").is_ok());
+
+        for missing in ["\"-P\", \"-s\"", "\"-rP\"", "\"-R\"", "\"-P -r\""] {
+            assert!(service("rmtfs", missing).is_err(), "{missing}");
+        }
     }
 
     #[test]

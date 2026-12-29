@@ -50,6 +50,7 @@ test:
 	scripts/check-flaws-test.sh
 	scripts/update-flaw-data-test.sh
 	scripts/bus-ready-test.sh
+	scripts/modem-scripts-test.sh
 
 lint:
 	cd $(RUST_DIR) && cargo clippy --workspace --all-targets --locked -- -D warnings

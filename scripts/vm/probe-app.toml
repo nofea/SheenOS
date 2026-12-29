@@ -1,0 +1,3 @@
+# Only in vm-test.sh's copy of the rootfs: an app that tries to reach the modem (T17).
+name = "Probe"
+exec = ["/usr/bin/sheen-probe", "/dev/vda1", "/etc/sheen/probe"]

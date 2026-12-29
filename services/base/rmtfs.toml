@@ -1,0 +1,8 @@
+# Serves the modem its EFS data and starts it (decision 41, T18). -r keeps what the modem
+# writes in memory; -P reads the partitions, -s starts the modem. `make services-check`
+# fails without -r.
+exec = ["/bin/sh", "/usr/libexec/sheen/start-modem.sh", "/usr/bin/rmtfs", "-r", "-P", "-s"]
+user = "rmtfs"
+after = ["efs-guard", "tqftpserv"]
+restart = "always"
+modem_socket = true

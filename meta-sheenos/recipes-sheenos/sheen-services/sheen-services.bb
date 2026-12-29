@@ -8,7 +8,7 @@ inherit useradd
 SRC_URI = "file://clock.sh file://settle-devices.sh file://70-sheen-disks.rules"
 S = "${UNPACKDIR}"
 
-RDEPENDS:${PN} = "busybox eudev sheen-boot-good sheen-compositor sheen-core sheen-network"
+RDEPENDS:${PN} = "busybox eudev sheen-boot-good sheen-compositor sheen-core sheen-modem sheen-network"
 
 # Service files live at the repo root, shared with `make check`; track them so
 # edits trigger a rebuild.

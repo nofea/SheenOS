@@ -160,6 +160,16 @@ screen; the owner tests with a SIM without a PIN); calls (M4); waking on SMS (M7
 **Requirements:** FR-05 (privileges), FR-08 (`/data`), FR-22 (signal indicator), FR-30, FR-31, FR-35 to FR-38, FR-51, FR-53, NFR-01, NFR-02, NFR-05, NFR-06 (C packages), NFR-07.
 **Tasks**, in this order; each is built test-first. A task is *built* when its host, build and VM checks pass (note the commit), and ticked after the phone session that runs its M3 checks,
 because some of those need later tasks too.
+
+**Where it stands (2026-12-29, end of the day). No M3 image has been fully built or VM-tested, so no task below counts as built except the EFS copy (`61d08fd`).** Only host checks ran.
+- Written and host-tested: the pins, both flaw tasks, `sheen-data`, the unmount in `sheen-init`, the prompt, `make verify-phone`, the service privileges, the bus, the firewall, the modem
+  firmware and helpers. Not started: ModemManager, `sheen-telephony`, the signal indicator, NetworkManager, network time.
+- **Next step:** `make crates` if `Cargo.lock` gained crates from outside, then `make build` (about half done, its finished work is reused), `make check-flaws` with the first triage for the owner, `make vm-test`. The pins were
+  meant to be tested alone first; that didn't happen, so for a strange failure build `9d32f62` to compare.
+- **Expect to correct:** the rights in the service files (a missing one can keep the screen off), the new VM checks (never run), the rules for the bus and the firewall (never loaded), the udev rules for the modem.
+- **Compare the kernel's `.config`** with the one before: `CONFIG_EXPERT` is new, needed to leave io_uring out.
+- **Disk:** the flaw databases take 8.4 GB in `build/flaw-data`. bitbake stops below 8 GB free. On this PC build with `KAS_FILE=kas/sargo.yml:build/rm-work.yml`.
+- **Differs from architecture.md, to be settled there:** the `data` service doesn't look for a new header every few seconds; `make setup-data` writes the new state itself.
 - [ ] Refresh all pins, add the meta-openembedded layers to `kas/sargo.yml`, and update smithay if a release without `cgmath` is out (M2). (NFR-05, decisions 39 and
   45.) `make pins-check`, `make build` and `make vm-test` before anything else changes.
 - [ ] Known flaws, the data (NFR-06, T7, decision 45): newest databases at each build, as the one exception to the pin check; only flaws in kernel code that we compile; then a first

@@ -1,0 +1,6 @@
+# Only in vm-test.sh's copy of the rootfs: stands in for Wi-Fi and mobile data, which must
+# not start without the firewall (FR-36).
+exec = ["/bin/sh", "-c", "exec sleep 86400"]
+user = "app"
+after = ["firewall"]
+restart = "always"

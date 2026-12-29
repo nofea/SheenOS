@@ -1,0 +1,9 @@
+# Only in vm-test.sh's copy of the rootfs: a service that may open a modem socket and disks,
+# which shows that the other one is refused for the right reason (decision 46).
+exec = ["/usr/bin/sheen-probe", "/dev/vda1", "/tmp/probe"]
+user = "root"
+after = ["devices"]
+restart = "always"
+capabilities = ["dac_override"]
+modem_socket = true
+write_paths = ["/tmp"]

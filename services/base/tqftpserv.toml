@@ -1,0 +1,8 @@
+# Serves the modem its firmware files over QRTR (decision 41). What the modem writes goes to
+# this service's own folder in RAM.
+exec = ["/usr/bin/tqftpserv"]
+user = "tqftpserv"
+after = ["efs-guard"]
+restart = "always"
+runtime_dir_group = "tqftpserv"
+modem_socket = true

@@ -1,0 +1,7 @@
+# Only in vm-test.sh's copy of the rootfs: a service that runs as root without listing any
+# right. It must not reach the modem or a disk, or write outside its folder (decision 46).
+exec = ["/usr/bin/sheen-probe", "/dev/vda1", "/etc/sheen/probe"]
+user = "root"
+after = ["devices"]
+restart = "always"
+write_paths = ["/tmp"]

@@ -1,0 +1,9 @@
+# Makes the four partitions with the modem's identity read-only in the kernel (T18). Runs as
+# root because only root may do that. Its rights: open the disk, which belongs to another
+# account, and set the flag. The modem's services start after this one or not at all.
+exec = ["/bin/sh", "/usr/libexec/sheen/efs-guard.sh"]
+user = "root"
+after = ["devices"]
+restart = "never"
+capabilities = ["dac_override", "sys_admin"]
+write_paths = []
